@@ -5,11 +5,12 @@
 //
 //   http://localhost:3100/            … ライブ用のページ（live.html）
 //   http://localhost:3100/panel       … 速報パネルの中身（GAS の返事をそのまま中継）
-//   http://localhost:3100/audio/list  … 80_速報\音声\ の mp3 の一覧（直下と、確認待ち\ で3分たったもの）
+//   http://localhost:3100/audio/list  … 80_速報\音声\ の mp3 の一覧（直下と、確認待ち\ のもの）
 //   http://localhost:3100/audio/<名前> … その mp3
 //
 //   節目クリップ（2026-11-28 牧村さんの指示）：ソフィーは 音声\確認待ち\ に置いて牧村さんに知らせる。
-//     この係が初めて見てから3分（LIVE_HOLD_MIN）たったら一覧に加える＝流れる。止めるときは 済み\ に移す。
+//     この係が見つけたらすぐ一覧に加える＝流れる（速報は遅れては困るので、11/28 18:50 牧村さんの指示で3分の待ちをやめた）。
+//     待ちを入れたいときは LIVE_HOLD_MIN=<分>。止めるときは 済み\ に移す。
 //   読むだけ。合鍵も個人情報も扱わない。このパソコンの中だけで動く（127.0.0.1 で待つ）。
 //   試すとき：LIVE_PANEL_FILE=<JSON のファイル> で GAS の代わりにそのファイルを返す。
 //             LIVE_AUDIO_DIR=<フォルダ> で音声の置き場を替える。
@@ -24,7 +25,7 @@ const PANEL_URL = process.env.LIVE_PANEL_URL ||
 const PANEL_FILE = process.env.LIVE_PANEL_FILE || ''
 const AUDIO_DIR = process.env.LIVE_AUDIO_DIR || 'G:\\マイドライブ\\TAKERU_共有\\80_速報\\音声'
 const HOLD_DIR = '確認待ち'
-const HOLD_MS = Number(process.env.LIVE_HOLD_MIN || 3) * 60 * 1000
+const HOLD_MS = Number(process.env.LIVE_HOLD_MIN || 0) * 60 * 1000
 const PAGE = path.join(__dirname, 'live.html')
 
 function send(res, code, type, body) {
@@ -72,10 +73,39 @@ function heldReady() {
   for (const [n, s] of firstSeen) if (!here.has(n)) { console.log(stamp(), '確認待ちから外れました：' + n + (s.ready ? '' : '（流す前）')); firstSeen.delete(n) }
   return out
 }
+// 情勢解説（名前に「情勢解説」を含む）は、一番新しい1本だけを流す（2026-11-28 牧村さんの指示）。
+//   ソフィーが30分ごとに 確認待ち\ に置く → すぐ、前の1本と自動で入れ替わる。
+//   新しさは名前の後ろの時刻（…_1845.mp3）で比べ、同じなら番号の大きいほう。
+const LATEST_ONLY = /情勢解説/
+function base(n) { return n.replace(/^.*\//, '') }
+// 時刻の読めない名前は一番古い扱い。Google ドライブが付ける「 (1)」は無視する（11/28 21:15、(1) 付きの古い版が新しい版より先に選ばれた）
+// 同じ時刻どうし（直した版など）は、後から置いたほう（保存時刻の新しいほう）。
+function latestKey(f) { const m = base(f.name).match(/_(\d{3,4})(?: \(\d+\))?\.mp3$/i); return (m ? m[1].padStart(4, '0') : '0000') + '|' + String(Math.floor(f.mtime)).padStart(15, '0') }
+// 情勢解説のほかは、頭の3桁の番号を「枠」とし、同じ枠では一番新しく置いた1本だけを流す（11/28 22:00 牧村さんの決定）。
+//   ソフィーは直した版を同じ番号で置くだけでよい（名前の後ろが違っても、「(1)」が付いても）。古い版は自動で流さない。
+function slot(n) { const m = base(n).match(/^(\d{3})_/); return m ? m[1] : 'name:' + base(n) }
 function audioList() {
-  return mp3s(AUDIO_DIR, '').concat(heldReady()).sort((a, b) => a.name.localeCompare(b.name, 'ja'))
+  const all = mp3s(AUDIO_DIR, '').concat(heldReady())
+  const news = all.filter(f => LATEST_ONLY.test(base(f.name)))
+  const keepNews = news.length ? news.reduce((a, b) => latestKey(b) > latestKey(a) ? b : a) : null
+  const bySlot = new Map()
+  for (const f of all) {
+    if (LATEST_ONLY.test(base(f.name))) continue
+    const k = slot(f.name), cur = bySlot.get(k)
+    if (!cur || f.mtime > cur.mtime) bySlot.set(k, f)
+  }
+  return [...bySlot.values()].concat(keepNews ? [keepNews] : [])
+    .sort((a, b) => base(a.name).localeCompare(base(b.name), 'ja'))
 }
-setInterval(heldReady, 15000)   // ページが開いていなくても、時計は進める
+let lastPlaying = null
+setInterval(() => {   // ページが開いていなくても、時計は進める。流す顔ぶれが変わったら窓に出す
+  const names = audioList().map(f => f.name)
+  if (lastPlaying && names.join('|') !== lastPlaying.join('|')) {
+    const add = names.filter(n => !lastPlaying.includes(n)), del = lastPlaying.filter(n => !names.includes(n))
+    console.log(stamp(), '流す音声が変わりました：' + (add.length ? '入る ' + add.join('・') : '') + (del.length ? '　外れる ' + del.join('・') : ''))
+  }
+  lastPlaying = names
+}, 15000)
 
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost')

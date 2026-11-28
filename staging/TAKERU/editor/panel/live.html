@@ -12,6 +12,18 @@
          font-family: "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif; position: relative; }
   #stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1030px; overflow: hidden; }
   #panel { position: absolute; left: 50%; top: 24px; width: 1000px; transform-origin: top center; }
+  /* 下の画面（六都）の左右の余白に置く縦書きの札（牧村さん 11/28：上下を空けて表を大きく） */
+  #badge, #side { position: absolute; top: 16px; bottom: 16px; width: 96px; display: none; box-sizing: border-box;
+                  writing-mode: vertical-rl; text-orientation: mixed; align-items: center; justify-content: space-between;
+                  white-space: nowrap; border-radius: 8px; }
+  #badge { left: 12px; padding: 20px 0; background: #b03a2e; color: #fff; font-size: 64px; font-weight: 900; letter-spacing: 0; line-height: 1; }
+  #badge small { display: block; font-size: 18px; font-weight: 700; margin-bottom: 4px; }   /* 時刻の上の「日本時間」 */
+  #badgeTime { writing-mode: horizontal-tb; text-align: center; font-size: 34px; font-weight: 800; line-height: 1.15; letter-spacing: 0; }   /* 時刻は横書きで「19:30／現在」の2段 */
+  #badgeTime span { display: block; font-size: 26px; }
+  #side { right: 12px; padding: 20px 0; background: #ebe6db; color: #555; font-size: 22px; line-height: 1.5;
+          white-space: normal; justify-content: flex-start; gap: 0; }
+  #side b { color: #b03a2e; font-size: 28px; }
+  #sideNote { font-size: 17px; color: #666; margin-right: 10px; }
   #wait { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; }
   #wait div { background: #fff; border: 4px solid #b03a2e; border-radius: 12px; padding: 40px 80px;
               font-size: 56px; font-weight: 800; color: #b03a2e; }
@@ -24,13 +36,13 @@
 </style>
 </head>
 <body>
-<div id="stage"><div id="panel"></div><div id="wait"><div>しばらくお待ちください</div></div></div>
+<div id="stage"><div id="badge"><span>台湾統一地方選挙　開票速報</span><span id="badgeTime"></span></div><div id="side"><div>同じ速報は <b>ms-forum.com</b> でご覧になれます</div><div id="sideNote"></div></div><div id="panel"></div><div id="wait"><div>しばらくお待ちください</div></div></div>
 <div id="foot"><span>同じ速報は <b>ms-forum.com</b> でご覧になれます</span><span id="now"></span></div>
 <div id="tap">クリックすると音が出ます（OBS では出ません）</div>
 <script>
 (function () {
   // 試しのときだけ ?poll=秒&gap=秒 で縮められる（ふだんは1分ごと・間は15秒）
-  var q = new URLSearchParams(location.search), POLL = Number(q.get('poll')) || 60, GAPS = q.has('gap') ? Number(q.get('gap')) : 15;
+  var q = new URLSearchParams(location.search), POLL = Number(q.get('poll')) || 60, GAPS = q.has('gap') ? Number(q.get('gap')) : 2;   // 話の間は2秒（牧村さん 11/28）
   var PANEL_EVERY = POLL * 1000, AUDIO_EVERY = POLL * 1000, GAP = GAPS * 1000;
   var panelEl = document.getElementById('panel'), waitEl = document.getElementById('wait'),
       nowEl = document.getElementById('now'), tapEl = document.getElementById('tap');
@@ -39,18 +51,72 @@
   function log(m) { try { fetch('/log?m=' + encodeURIComponent(m)); } catch (e) {} }
 
   // ---- 画 ----
-  function fit() {
-    panelEl.style.transform = 'translateX(-50%) scale(1)';
-    var h = panelEl.scrollHeight || 1;
-    var s = Math.min(1840 / 1000, (1030 - 48) / h);
-    panelEl.style.top = Math.max(24, Math.round((1030 - h * s) / 2)) + 'px';   // 短い中身は上下の真ん中に
-    panelEl.style.transform = 'translateX(-50%) scale(' + s + ')';
+  // 2026-11-28 牧村さんの指示：縦長のパネルは小さくて読みにくいので、
+  // 上（見出し・解説・形勢・前回2022年の結果）と下（六都・公投）を交互に大きく映す。上 TOP 秒・下 BOTTOM 秒。
+  // 下には何の表かわかるよう、赤い帯の看板（題と「○○:○○現在」）を付ける。
+  // 目印（「前回2022年の結果」「■ 六都の攻防」）が見つからない版は、これまでどおり全体を映す。
+  var TOP_MS = (Number(q.get('top')) || 10) * 1000, BOTTOM_MS = (Number(q.get('bottom')) || 15) * 1000;
+  var view = 'top', viewTimer = null;
+  var badgeEl = document.getElementById('badge'), badgeTimeEl = document.getElementById('badgeTime'),
+      sideEl = document.getElementById('side'), sideNoteEl = document.getElementById('sideNote'),
+      stageEl = document.getElementById('stage'), footEl = document.getElementById('foot');
+  function mark(re) {   // 目印の文字で始まる一番内側の要素
+    var els = panelEl.querySelectorAll('div'), best = null;
+    for (var i = 0; i < els.length; i++) {
+      if (re.test((els[i].textContent || '').replace(/^\s+/, ''))) best = els[i];   // 後ろほど内側
+    }
+    return best;
   }
+  function markTop(re) {   // その要素の、パネルの頭からの高さ（倍率1で）。無ければ -1
+    var el = mark(re);
+    return el ? el.getBoundingClientRect().top - panelEl.getBoundingClientRect().top : -1;
+  }
+  function regions(h) {
+    var prev = markTop(/^前回2022年の結果/), six = markTop(/^■\s*六都の攻防/);
+    if (prev < 0 || six < 0 || prev > six) return null;
+    // 「前回2022年の結果」の細いグラフは上に入れ、下は「■ 六都の攻防」の見出しから（牧村さん 11/28）
+    var cut = six - 4;
+    // 下の画面では、一番下の「最終更新…／当確は…／写真…」の行は右の余白へ移すので、表から外す
+    var foot = markTop(/^最終更新/), end = foot > six ? foot - 2 : h;
+    return { top: [0, cut], bottom: [cut, end] };
+  }
+  function fit() {
+    panelEl.style.transition = 'none';
+    panelEl.style.top = '0px';
+    panelEl.style.transform = 'translateX(-50%) scale(1)';
+    var h = panelEl.scrollHeight || 1, r = regions(h), y0 = 0, y1 = h;
+    if (r) { y0 = r[view][0]; y1 = r[view][1]; }
+    var rh = Math.max(1, y1 - y0);
+    // 下の画面：題・時刻は左の余白、「同じ速報は」と出典は右の余白に縦書きで置き、上下は表だけにする
+    var side = !!r && view === 'bottom' && !stopped;
+    var H = side ? 1080 : 1030, W = side ? 1920 - 2 * 120 : 1840, M = side ? 12 : 24;
+    stageEl.style.height = H + 'px';
+    footEl.style.display = side ? 'none' : 'flex';
+    badgeEl.style.display = sideEl.style.display = side ? 'flex' : 'none';
+    var s = Math.min(W / 1000, (H - 2 * M) / rh);
+    var ty = Math.max(M, Math.round((H - rh * s) / 2)) - y0 * s;   // 短い中身は上下の真ん中に
+    if (side) {
+      var tm = panelEl.textContent.match(/(\d{1,2}:\d{2})現在/);
+      badgeTimeEl.innerHTML = tm ? '<small>日本時間</small>' + tm[1] + '<span>現在</span>' : '';
+      var ft = mark(/^最終更新/);
+      sideNoteEl.textContent = ft ? ft.textContent.replace(/\s+/g, ' ').trim() : '';
+    }
+    panelEl.style.clipPath = r ? 'inset(' + Math.max(0, y0) + 'px 0 ' + Math.max(0, h - y1) + 'px 0)' : 'none';
+    panelEl.style.transform = 'translateX(-50%) translateY(' + ty + 'px) scale(' + s + ')';
+  }
+  function flip() {
+    clearTimeout(viewTimer);
+    view = view === 'top' ? 'bottom' : 'top';
+    fit();
+    viewTimer = setTimeout(flip, view === 'top' ? TOP_MS : BOTTOM_MS);
+  }
+  viewTimer = setTimeout(flip, TOP_MS);
   function setStopped(v) {
     if (v === stopped) return;
     stopped = v;
     waitEl.style.display = v ? 'flex' : 'none';
     panelEl.style.display = v ? 'none' : 'block';
+    fit();
     if (v) { audio.pause(); playing = false; clearTimeout(nextTimer); nextTimer = null; nowEl.textContent = ''; log('停止：札を出し、音を止めました'); }
     else { log('再開'); playNext(); }
   }
@@ -60,6 +126,10 @@
       if (j.stopped || !j.html) { setStopped(true); return; }
       if (j.html !== lastHtml) {
         lastHtml = j.html; panelEl.innerHTML = j.html;
+        // 更新の時刻（「○○:○○現在・…」の行）を大きく太く（牧村さん 11/28）
+        Array.prototype.forEach.call(panelEl.querySelectorAll('div'), function (d) {
+          if (!d.children.length && /^\s*\d{1,2}:\d{2}現在/.test(d.textContent)) { d.style.fontSize = '24px'; d.style.fontWeight = '800'; d.style.marginTop = '4px'; }
+        });
         Array.prototype.forEach.call(panelEl.querySelectorAll('img'), function (im) { im.addEventListener('load', fit); });
         log('画を替えました：' + (j.file || ''));
       }
@@ -69,7 +139,7 @@
   }
 
   // ---- 音 ----
-  var audio = new Audio(), list = [], seen = null, priority = [], lastName = '', loopName = '', playing = false, nextTimer = null;
+  var audio = new Audio(), list = [], seen = null, priority = [], lastName = '', playing = false, nextTimer = null;
   function label(n) { return n.replace(/^.*\//, '').replace(/\.mp3$/i, '').replace(/^[0-9]+[_\-－　 ]*/, ''); }
   function loadList(cb) {
     fetch('/audio/list?t=' + Date.now()).then(function (r) { return r.json(); }).then(function (a) {
@@ -80,16 +150,33 @@
       if (!playing && !nextTimer && !stopped) playNext();
     }).catch(function () { if (cb) cb(); });
   }
+  // 流す順（2026-11-28 牧村さんの指示）：1回りごとに
+  //   オープニング（000_）→ 最新の情勢解説（名前に「情勢解説」）→ 残りのうち1本（番号の順に交代）
+  // 例：000 オープニング → 1xx 情勢解説 → 001 / 010 / 020 / 030 のどれか1本 → 000 …
+  function base(n) { return n.replace(/^.*\//, ''); }
+  function isOpening(n) { return /^000_/.test(base(n)); }
+  function isNews(n) { return /情勢解説/.test(base(n)); }
+  function isRot(n) { return !isOpening(n) && !isNews(n); }
+  function byNum(a, b) { return base(a).localeCompare(base(b), 'ja'); }
+  var queue = [], rotIdx = 0;
+  function buildCycle() {
+    var rot = list.filter(isRot).sort(byNum);
+    queue = list.filter(isOpening).sort(byNum).concat(list.filter(isNews).sort(byNum));
+    if (rot.length) { queue.push(rot[rotIdx % rot.length]); rotIdx++; }
+  }
   function pick() {
     while (priority.length) { var p = priority.shift(); if (list.indexOf(p) >= 0) return p; }
     if (!list.length) return '';
-    var n = loopAfter(loopName);
-    if (n === lastName && list.length > 1) n = loopAfter(n);   // 先に流した1本と同じなら、続けては流さない
-    return (loopName = n);
-  }
-  function loopAfter(x) {
-    for (var i = 0; i < list.length; i++) if (list[i].localeCompare(x, 'ja') > 0) return list[i];
-    return list[0];                                  // 最後まで行ったら頭に戻る
+    for (var tries = 0; tries < 2; tries++) {
+      while (queue.length) {
+        var n = queue.shift();
+        if (list.indexOf(n) < 0) continue;                       // その後に外された分は飛ばす
+        if (n === lastName && list.length > 1) continue;         // 割り込みで今流した1本は、続けては流さない
+        return n;
+      }
+      buildCycle();
+    }
+    return list[0];
   }
   function playNext() {
     clearTimeout(nextTimer); nextTimer = null;
@@ -99,7 +186,11 @@
     lastName = n; playing = true;
     audio.src = '/audio/' + encodeURIComponent(n);
     var pr = audio.play();
-    if (pr && pr.catch) pr.catch(function () { playing = false; tapEl.style.display = 'flex'; });
+    if (pr && pr.catch) pr.catch(function (e) {
+      // OBS の中では札を出さない（配信に映ってしまう。11/28）。3秒おいてやり直す
+      if (window.obsstudio) { log('再生が始まりませんでした（' + (e && e.name) + '）。やり直します'); after(3000); return; }
+      playing = false; tapEl.style.display = 'flex';
+    });
     log('流します：' + n);
   }
   function after(wait) {
@@ -110,7 +201,7 @@
   audio.addEventListener('playing', function () { nowEl.textContent = '解説：' + label(lastName); });
   audio.addEventListener('ended', function () { after(GAP); });
   audio.addEventListener('error', function () { log('流せません：' + lastName); after(2000); });
-  tapEl.addEventListener('click', function () { tapEl.style.display = 'none'; loopName = ''; playNext(); });
+  tapEl.addEventListener('click', function () { tapEl.style.display = 'none'; queue = []; playNext(); });
 
   loadPanel(); setInterval(loadPanel, PANEL_EVERY);
   loadList(); setInterval(loadList, AUDIO_EVERY);
