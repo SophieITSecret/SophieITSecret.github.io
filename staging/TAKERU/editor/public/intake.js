@@ -54,7 +54,7 @@ async function ikLoad() {
   else if (s && s.theme && c && c.inbox.some(t => t.theme === s.theme)) await ikOpen(s.course, s.theme);
   else if (s && s.edit && c) ikCourseForm(s.course);
   else if (s && s.newCourse) ikCourseForm();
-  else { ik.sel = null; ik.item = null; document.getElementById('ikBody').innerHTML = '<p class="qr-empty">左の受付からテーマを1つ選んでください。新しい講座は「＋ 新しい講座」から立てます。形の決まりは置き場の「搬入の決まり.md」にあります。</p>'; }
+  else { ik.sel = null; ik.item = null; document.getElementById('ikBody').innerHTML = '<p class="qr-empty">左の受付からテーマを1つ選んでください。新しい講座は「＋ 新しい講座」から立てます。形の決まりは TAKERU_共有\\05_手順書 の「搬入の決まり.md」にあります。</p>'; }
 }
 
 // ---------------- 講座を立てる・直す ----------------

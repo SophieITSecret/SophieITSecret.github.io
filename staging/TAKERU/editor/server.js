@@ -38,6 +38,19 @@ if (process.env.EDITOR_TEST_DRAFTS) config.draftsDir = process.env.EDITOR_TEST_D
 if (process.env.EDITOR_TEST_IMAGES) config.imagesDir = process.env.EDITOR_TEST_IMAGES;
 if (process.env.EDITOR_TEST_INTAKE) config.intakeDir = process.env.EDITOR_TEST_INTAKE;
 if (process.env.EDITOR_TEST_VOICES) config.voicesDir = process.env.EDITOR_TEST_VOICES;
+if (process.env.EDITOR_TEST_RULES) config.rulesDir = process.env.EDITOR_TEST_RULES;
+// 仕事の決まり（搬入の決まり・読みの決まり）は TAKERU_共有\05_手順書 に集める（2026-11-29 牧村さんの決定・R-20261129-事務局-01）。
+// 05 にあればそれを、無ければ元の置き場を読む。事務局が移す前でも後でも止まらない。
+// 返す label は、ソフィーへの依頼の文などに書く短い場所（例：05_手順書\読みの決まり.md）。
+const RULES_DIR_DEFAULT = 'G:\\マイドライブ\\TAKERU_共有\\05_手順書';
+function rulesFile(name, oldDir) {
+  const dirs = [config.rulesDir || RULES_DIR_DEFAULT, oldDir].filter(Boolean);
+  for (const d of dirs) {
+    const full = path.join(d, name);
+    if (fs.existsSync(full)) return { full, label: path.basename(d) + '\\' + name };
+  }
+  return { full: path.join(dirs[0], name), label: path.basename(dirs[0]) + '\\' + name, missing: true };
+}
 const PORT = process.env.EDITOR_PORT || config.port || 3000;
 
 const MIME = {
@@ -502,7 +515,7 @@ const DESK = require('./desk')({ config, sendJSON, timestamp, pruneBackups, RE_C
 
 // 📖 使い方（マニュアル）2026-11-17 牧村さんの希望
 //   中身は editor/manual/ の md（1章1ファイル。頭の番号の順に並ぶ）。開くたびに読むので、直したら開き直すだけでよい。
-//   搬入の章には、置き場の「搬入の決まり.md」（ソフィー向け）をその場で読んで足す（同じ説明を2か所に書かないため）。
+//   搬入の章には、「搬入の決まり.md」（ソフィー向け。05_手順書、無ければ元の置き場。rulesFile）をその場で読んで足す（同じ説明を2か所に書かないため）。
 //   制作デスクの章は public/desk-help.js の文（画面の側で足す）。
 const MANUAL_DIR = path.join(__dirname, 'manual');
 function getManual(res, r, q) {
@@ -523,7 +536,7 @@ function getManual(res, r, q) {
       return sendJSON(res, 200, { ok: true, name, text: fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '') });
     }
     if (r === 'intake-rules') {
-      const full = path.join(config.intakeDir || 'G:\\マイドライブ\\TAKERU_共有\\60_自由研究の搬入', '搬入の決まり.md');
+      const full = rulesFile('搬入の決まり.md', config.intakeDir || 'G:\\マイドライブ\\TAKERU_共有\\60_自由研究の搬入').full;
       if (!fs.existsSync(full)) return sendJSON(res, 200, { ok: false, path: full, error: '搬入の決まり.md が読めませんでした（Google ドライブがつながっているか確かめてください）' });
       return sendJSON(res, 200, { ok: true, path: full, text: fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '') });
     }
@@ -1156,7 +1169,7 @@ function readingRequestMd(name, theme, cards, dict) {
     `# 読みの洗い出しの依頼：${theme}`, '',
     `- 依頼の名前：${name}`, `- 作った日時：${timestamp()}（作業台）`, `- カード：${cards.length}枚`, '',
     '## お願い',
-    '下の「本文」から語を拾って、正しい読みを **辞書の追加分** として返してください。拾い方は `70_読み\\読みの決まり.md` のとおりです。',
+    '下の「本文」から語を拾って、正しい読みを **辞書の追加分** として返してください。拾い方は `' + rulesFile('読みの決まり.md', readingBox()).label + '` のとおりです。',
     '- **人名・地名・城や寺社の名前・歴史や軍事の用語・英字や型式は、VOICEPEAK が読めそうでも全部拾う**（2026-11-20 牧村さんの決定。読み違えそうかは前もって当てられないため）。ふつうの言葉は拾わない。',
     '- 地名・寺社などの読みは調べて裏を取り、「なぜ」に根拠を書く（例：横手市の金沢はカネザワ）。',
     '- 1文字の語は前後を付けて書く（「米」でなく「米の高騰」）。',

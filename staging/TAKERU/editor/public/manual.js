@@ -2,7 +2,7 @@
 // 📖 使い方（作業台のマニュアル）2026-11-17 牧村さんの希望  サーバーは server.js の getManual
 //   章は editor/manual/*.md（Obsidian・Claude Code でそのまま直せる）。開くたびに読む。
 //   制作デスクの章は public/desk-help.js の dkhSections()（11/17 にデスクの中から、ここへ移した）。
-//   搬入の章の <!-- intake-rules --> の所に、置き場の「搬入の決まり.md」（ソフィー向け）をその場で読んで足す。
+//   搬入の章の <!-- intake-rules --> の所に、「搬入の決まり.md」（ソフィー向け。05_手順書、無ければ元の置き場）をその場で読んで足す。
 //   md は、見出し・段落・箇条書き（入れ子）・番号付き・表・引用・コードの囲み・太字・`コード`・リンクだけを扱う。
 // ============================================================
 const mn = { items: [], cur: '', snips: [] };
@@ -56,7 +56,7 @@ async function mnShow(name) {
     let rules;
     try { rules = await (await fetch('/api/manual/intake-rules')).json(); } catch (e) { rules = { ok: false, error: e.message }; }
     const part = rules.ok
-      ? `<div class="mn-embed"><div class="mn-embed-h">📄 ソフィー向けの決まり（置き場の <code>${mnEsc(rules.path)}</code> をそのまま出しています）</div>${mdToHtml(rules.text, 1)}</div>`
+      ? `<div class="mn-embed"><div class="mn-embed-h">📄 ソフィー向けの決まり（<code>${mnEsc(rules.path)}</code> をそのまま出しています）</div>${mdToHtml(rules.text, 1)}</div>`
       : `<p class="qr-warn">${mnEsc(rules.error)}</p>`;
     html = html.replace('<!-- intake-rules -->', part);
   }
