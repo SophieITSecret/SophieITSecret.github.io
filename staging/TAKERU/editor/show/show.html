@@ -54,12 +54,16 @@
   .pts { list-style: none; margin: 10px 0 0; padding: 0; font-size: 56px; line-height: 1.35; }
   .pts li { margin: 0 0 26px; padding-left: 70px; position: relative; }
   .pts li::before { content: ""; position: absolute; left: 10px; top: 22px; width: 32px; height: 32px; border-radius: 50%; background: #2a9d8f; }
-  /* 下の帯（y=920〜1080） */
-  #band { position: absolute; left: 0; top: 920px; width: 1920px; height: 160px; display: none; align-items: center; gap: 30px; padding: 0 60px; box-sizing: border-box;
-          background: linear-gradient(90deg, #0b2545, #10305a); color: #fff; }
-  #band .corner { background: #c8a24a; color: #0b2545; font-weight: 800; font-size: 40px; padding: 10px 26px; border-radius: 8px; white-space: nowrap; }
-  #band .cap { font-size: 52px; font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #band .src { font-size: 36px; color: #cfd8e3; white-space: nowrap; }
+  /* 字幕の帯（牧村さんの決定 S-29：字幕を書いた場面だけ。細く1行ぶん、y=932〜1020） */
+  #band { position: absolute; left: 60px; right: 60px; top: 932px; height: 88px; display: none; align-items: center; padding: 0 36px; box-sizing: border-box;
+          background: rgba(11,37,69,.9); color: #fff; border-left: 10px solid #c8a24a; border-radius: 6px; z-index: 20; }
+  #band .cap { font-size: 48px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* コーナー名（場面が替わったとき、左上に小さく数秒） */
+  #corner { position: absolute; left: 60px; top: 60px; display: none; padding: 8px 22px; border-radius: 6px; background: rgba(200,162,74,.95); color: #0b2545;
+            font-size: 34px; font-weight: 800; z-index: 20; transition: opacity .6s; }
+  /* 出典（図表全画面で小窓があるとき、右下に小さく） */
+  #src { position: absolute; right: 60px; bottom: 60px; display: none; padding: 6px 16px; border-radius: 6px; background: rgba(255,255,255,.9); color: #333;
+         font-size: 30px; z-index: 19; }
   /* 小窓 */
   .mini { position: absolute; overflow: hidden; border: 5px solid #fff; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.5); background: #000; }
   .mini > .scene { transform-origin: 0 0; }
@@ -70,7 +74,9 @@
 </head>
 <body>
 <div id="stage"></div>
-<div id="band"><span class="corner" id="corner"></span><span class="cap" id="cap"></span><span class="src" id="src"></span></div>
+<div id="band"><span class="cap" id="cap"></span></div>
+<div id="corner"></div>
+<div id="src"></div>
 <div class="card" id="stop">しばらくお待ちください</div>
 <div class="card" id="end">ご覧いただき、ありがとうございました</div>
 <div id="tap">クリックすると始まります（OBS では出ません）</div>
@@ -216,12 +222,27 @@
   }
 
   // ---- 場面を流す ----
+  var lastCorner = null, cornerTimer = null;
   function setBand(sc) {
-    var band = document.getElementById('band'), src = sc.panelFile && sc.panelFile.kind === 'md' ? (parseMd(sc.panelFile.text).head['出典'] || '') : '';
-    document.getElementById('corner').textContent = sc.corner || ''; document.getElementById('corner').style.display = sc.corner ? '' : 'none';
+    // 字幕：書いた場面だけ細い帯で出す（S-29）
+    // デスクのある型では、デスク正面の番組名の札（y=915〜）に重ならないよう、札の上（y=820）に出す
+    var hasDesk = !!layoutOf(sc.type).desk, band = document.getElementById('band');
     document.getElementById('cap').textContent = sc.caption || '';
-    document.getElementById('src').textContent = sc.mini && src ? '出典：' + src : '';
-    band.style.display = sc.caption || sc.corner ? 'flex' : 'none';
+    band.style.top = (hasDesk ? 820 : 932) + 'px';
+    band.style.display = sc.caption ? 'flex' : 'none';
+    // コーナー名：前の場面とコーナーが替わったときだけ、左上に4秒
+    var c = document.getElementById('corner');
+    if (sc.corner && sc.corner !== lastCorner) {
+      clearTimeout(cornerTimer); c.textContent = sc.corner; c.style.opacity = '1'; c.style.display = 'block';
+      // 図表全画面はパネルが上まであり、左上だと題に重なるので右上に
+      if (sc.type === '図表全画面') { c.style.left = 'auto'; c.style.right = '60px'; } else { c.style.left = '60px'; c.style.right = 'auto'; }
+      cornerTimer = setTimeout(function () { c.style.opacity = '0'; cornerTimer = setTimeout(function () { c.style.display = 'none'; }, 700); }, HOLD ? 3600000 : 4000);
+    } else if (!sc.corner) c.style.display = 'none';
+    lastCorner = sc.corner || null;
+    // 出典：図表全画面で小窓があるときは右下に（パネルの中では小窓に隠れるため）
+    var src = sc.panelFile && sc.panelFile.kind === 'md' ? (parseMd(sc.panelFile.text).head['出典'] || '') : '';
+    var s = document.getElementById('src'); s.textContent = sc.mini && src ? '出典：' + src : ''; s.style.display = s.textContent ? 'block' : 'none';
+    s.style.bottom = (sc.caption && !hasDesk ? 1080 - 932 + 12 : 60) + 'px';   // 帯があるときは帯の上に
   }
   function show(i) {
     clearTimeout(timer); if (audio) { audio.pause(); audio = null; }
@@ -250,7 +271,7 @@
   function next() {
     // 場面ごとに進行表を読み直す（当日の差し替えを入れるため）
     load(function () {
-      if (idx + 1 >= ep.scenes.length) { ended = true; stage.innerHTML = ''; document.getElementById('band').style.display = 'none'; document.getElementById('end').style.display = 'flex'; log('番組の終わり'); return; }
+      if (idx + 1 >= ep.scenes.length) { ended = true; stage.innerHTML = ''; ['band', 'corner', 'src'].forEach(function (k) { document.getElementById(k).style.display = 'none'; }); document.getElementById('end').style.display = 'flex'; log('番組の終わり'); return; }
       show(idx + 1);
     });
   }

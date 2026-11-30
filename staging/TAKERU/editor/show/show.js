@@ -41,7 +41,9 @@ function pickEpisode(q) {
   const want = q || process.env.SHOW_EPISODE
   if (want && fs.existsSync(path.join(SHOW, want, '進行表.md'))) return want
   const all = dirs(SHOW).filter(d => d !== '素材' && fs.existsSync(path.join(SHOW, d, '進行表.md')))
-  const dated = all.filter(d => /^\d{8}/.test(d)).sort()
+  // 日付の回：20261205・2026-12-05・2026_12_05 の形（ソフィーの試し 12/01 はハイフン入り）
+  const key = d => { const m = d.match(/^(\d{4})[-_]?(\d{2})[-_]?(\d{2})/); return m ? m[1] + m[2] + m[3] : '' }
+  const dated = all.filter(key).sort((a, b) => key(a).localeCompare(key(b)) || a.localeCompare(b))
   return dated.length ? dated[dated.length - 1] : all[0] || ''
 }
 
@@ -56,7 +58,7 @@ function parseRundown(text) {
   const scenes = [], problems = []
   for (const r of rows.slice(hi + 1)) {
     if (r.every(c => /^:?-+:?$/.test(c) || !c)) continue
-    const cell = i => (i >= 0 && r[i] && !/^[—\-－ー]$/.test(r[i])) ? r[i] : ''
+    const cell = i => (i >= 0 && r[i] && !/^([—\-－ー]|なし|無し)$/.test(r[i])) ? r[i] : ''   // 「—」「なし」は空
     const tRaw = cell(C.type), type = TYPES.find(t => tRaw.startsWith(t))
     if (!type) { problems.push(`場面 ${cell(C.no)}：型「${tRaw}」が分かりません（${TYPES.join('／')}）`); continue }
     scenes.push({ no: cell(C.no), type, mini: /小窓[:：]?\s*あり/.test(tRaw), who: cell(C.who).split(/[・、,\s]+/).filter(Boolean),
@@ -68,15 +70,17 @@ function parseRundown(text) {
 // パネル：名前どおりか、同じ番号（頭の「NN_」）で、一番新しく置いたもの
 function findPanel(ep, name) {
   if (!name) return null
-  const dir = path.join(SHOW, ep, 'パネル'), all = files(dir).filter(f => /\.(png|jpe?g|webp|svg|html|md)$/i.test(f))
   const base = f => f.replace(/\.[^.]+$/, '').replace(/ \(\d+\)$/, '')
   const num = (name.match(/^(\d+)[_\-]/) || [])[1]
-  let c = all.filter(f => base(f) === name || f === name)
-  if (!c.length && num) c = all.filter(f => (f.match(/^(\d+)[_\-]/) || [])[1] === num)
+  const pick = d => files(d).filter(f => /\.(png|jpe?g|webp|svg|html|md)$/i.test(f) && f !== '進行表.md')
+  const find = all => { let c = all.filter(f => base(f) === name || f === name); if (!c.length && num) c = all.filter(f => (f.match(/^(\d+)[_\-]/) || [])[1] === num); return c }
+  // パネル\ を先に。無ければ回のフォルダの直下も探す（ソフィーは直下に置いた 12/01）
+  let dir = path.join(SHOW, ep, 'パネル'), sub = 'パネル/', c = find(pick(dir))
+  if (!c.length) { dir = path.join(SHOW, ep); sub = ''; c = find(pick(dir)) }
   if (!c.length) return null
   c.sort((a, b) => mtime(path.join(dir, b)) - mtime(path.join(dir, a)))
   const f = c[0], ext = path.extname(f).toLowerCase()
-  return { file: f, url: `/files/ep/${encodeURIComponent(ep)}/パネル/${encodeURIComponent(f)}`, kind: ext === '.md' ? 'md' : ext === '.html' ? 'html' : 'img',
+  return { file: f, url: `/files/ep/${encodeURIComponent(ep)}/${sub}${encodeURIComponent(f)}`, kind: ext === '.md' ? 'md' : ext === '.html' ? 'html' : 'img',
     text: ext === '.md' ? fs.readFileSync(path.join(dir, f), 'utf8') : undefined }
 }
 // 声：声の工房の出来上がりの <依頼名>（<依頼名>_2 なども）のうち、一番新しく作ったもの
