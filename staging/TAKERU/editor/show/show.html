@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>週刊MSニュース</title>
+<!--
+  週刊MSニュースの番組ページ（OBS のブラウザの部品で 1920×1080 に映す）2026-12-01 TAKERU担当（T）
+  決まり（R-20261201-S-22・T-01 第3節）：画面の型5つ、1920×1080、安全域60px、下の帯160px（y=920〜1080）、パネル 1600×900。
+  レイヤー（下から）：背景 → パネル → モニターの縁 → 人物（口の閉・開）→ デスク → 番組名 → 下の帯 → 小窓 → 札
+  絵（素材\。どれも 1920×1080 の透明 PNG、画面の正しい位置に描いたもの）。無いものは仮の絵で同じ位置に描く：
+    背景.png（コーナーごとなら 背景_<コーナー>.png）、デスク.png、番組名.png、モニター縁.png
+    人物\<名前>_<姿勢>_<口>.png … 姿勢＝座左／座右／真ん中／立つ、口＝閉／開／半（半は無くてよい）
+  枠や席の位置を替えるときは 素材\素材.json の types（下の LAYOUT と同じ形）で上書きする。
+  試し：?ep=<回> ?from=N（N番目の場面から） ?scene=N&hold=1（その場面で止める。話す人の口は開けて見せる）
+-->
+<style>
+  html, body { margin: 0; background: #000; }
+  body { width: 1920px; height: 1080px; overflow: hidden; position: relative; font-family: "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif; }
+  .layer { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; }
+  .full { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+  #stage { position: absolute; inset: 0; overflow: hidden; }
+  /* 仮の絵 */
+  .ph-bg { background: radial-gradient(ellipse at 50% 35%, #2b5b8f 0%, #16365c 55%, #0b1d33 100%); }
+  .ph-bg::after { content: "仮の絵"; position: absolute; right: 80px; top: 70px; color: rgba(255,255,255,.35); font-size: 28px; }
+  .ph-grid { position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px); background-size: 80px 80px; }
+  .ph-desk { position: absolute; left: 120px; top: 760px; width: 1680px; height: 160px; border-radius: 18px 18px 0 0;
+             background: linear-gradient(#d9e2ec, #9fb3c8); box-shadow: 0 -6px 20px rgba(0,0,0,.35); }
+  .ph-logo { position: absolute; left: 760px; top: 800px; width: 400px; height: 80px; border-radius: 10px; background: #f4f7fb;
+             color: #16365c; font-size: 40px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 3px solid #c8a24a; }
+  .ph-person { position: absolute; width: 0; height: 0; }
+  .ph-person .head { position: absolute; border-radius: 50%; background: #f2d3b6; border: 4px solid #3b2a20; }
+  .ph-person .hair { position: absolute; border-radius: 50% 50% 40% 40%; background: #3b2a20; }
+  .ph-person .body { position: absolute; border-radius: 40px 40px 0 0; }
+  .ph-person .mouth { position: absolute; background: #7a2a2a; border-radius: 40%; transition: height .04s; }
+  .ph-person .name { position: absolute; color: #fff; background: rgba(0,0,0,.55); padding: 2px 14px; border-radius: 8px; font-size: 26px; white-space: nowrap; transform: translateX(-50%); }
+  /* パネル */
+  .frame { position: absolute; overflow: hidden; background: #0d2540; box-shadow: 0 0 0 6px #c9d6e3, 0 10px 30px rgba(0,0,0,.45); }
+  .frame.full16 { box-shadow: 0 0 0 4px #c9d6e3; }
+  .pbox { position: absolute; left: 0; top: 0; width: 1600px; height: 900px; transform-origin: 0 0; background: #fff; color: #102a43; overflow: hidden; }
+  .pbox img { width: 1600px; height: 900px; object-fit: contain; background: #fff; }
+  .pbox iframe { width: 1600px; height: 900px; border: 0; background: #fff; }
+  .tpl { position: absolute; inset: 0; padding: 60px 80px 50px; box-sizing: border-box; display: flex; flex-direction: column; }
+  .tpl h1 { margin: 0 0 30px; font-size: 64px; line-height: 1.2; color: #0b2545; border-bottom: 6px solid #2a9d8f; padding-bottom: 12px; }
+  .tpl .src { margin-top: auto; text-align: right; font-size: 36px; color: #52606d; }
+  .bars { display: flex; flex-direction: column; gap: 22px; flex: 1; justify-content: center; }
+  .bar { display: grid; grid-template-columns: 300px 1fr; align-items: center; gap: 24px; font-size: 44px; }
+  .bar .lab { text-align: right; font-weight: 700; }
+  .bar .track { position: relative; height: 64px; }
+  .bar .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; }
+  .bar .val { position: absolute; top: 50%; transform: translateY(-50%); font-weight: 800; padding-left: 16px; white-space: nowrap; }
+  .tbl { border-collapse: collapse; font-size: 44px; margin: 10px auto 0; }
+  .tbl th, .tbl td { border-bottom: 3px solid #d9e2ec; padding: 14px 30px; text-align: left; }
+  .tbl th { background: #0b2545; color: #fff; }
+  .pts { list-style: none; margin: 10px 0 0; padding: 0; font-size: 56px; line-height: 1.35; }
+  .pts li { margin: 0 0 26px; padding-left: 70px; position: relative; }
+  .pts li::before { content: ""; position: absolute; left: 10px; top: 22px; width: 32px; height: 32px; border-radius: 50%; background: #2a9d8f; }
+  /* 下の帯（y=920〜1080） */
+  #band { position: absolute; left: 0; top: 920px; width: 1920px; height: 160px; display: none; align-items: center; gap: 30px; padding: 0 60px; box-sizing: border-box;
+          background: linear-gradient(90deg, #0b2545, #10305a); color: #fff; }
+  #band .corner { background: #c8a24a; color: #0b2545; font-weight: 800; font-size: 40px; padding: 10px 26px; border-radius: 8px; white-space: nowrap; }
+  #band .cap { font-size: 52px; font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #band .src { font-size: 36px; color: #cfd8e3; white-space: nowrap; }
+  /* 小窓 */
+  .mini { position: absolute; overflow: hidden; border: 5px solid #fff; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.5); background: #000; }
+  .mini > .scene { transform-origin: 0 0; }
+  /* 札・終わり・クリック */
+  .card { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: #0b2545; color: #fff; font-size: 64px; font-weight: 800; z-index: 50; }
+  #tap { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.5); color: #fff; font-size: 48px; z-index: 60; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="band"><span class="corner" id="corner"></span><span class="cap" id="cap"></span><span class="src" id="src"></span></div>
+<div class="card" id="stop">しばらくお待ちください</div>
+<div class="card" id="end">ご覧いただき、ありがとうございました</div>
+<div id="tap">クリックすると始まります（OBS では出ません）</div>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search), EP = q.get('ep') || '', HOLD = q.has('hold'), START = Math.max(1, Number(q.get('scene') || q.get('from')) || 1);
+  var W = 1920, H = 1080, PW = 1600, PH = 900;
+  // 型ごとの置き方（S-22 の設計図。素材.json の types で上書きできる）
+  var LAYOUT = {
+    'デスク':     { frame: { x: 410, y: 110, w: 1100, h: 619 }, seats: { '座左': 560, '座右': 1360 }, desk: true },
+    'ひとり':     { frame: { x: 410, y: 110, w: 1100, h: 619 }, seats: { '真ん中': 960 }, desk: true },
+    'パネル解説': { frame: { x: 90,  y: 110, w: 1280, h: 720 }, seats: { '立つ': 1620 }, desk: false },
+    '図表全画面': { frame: { x: 160, y: 20,  w: 1600, h: 900 }, seats: {}, desk: false, mini: { x: 1290, y: 600, w: 480, h: 270 } },
+    '二人と要点': { frame: { x: 560, y: 110, w: 800,  h: 450 }, seats: { '座左': 440, '座右': 1480 }, desk: true }
+  };
+  var COLORS = { 'タケル': '#1f3a68', 'サクラ': '#efe6d6' };
+  var ep = null, sozai = { conf: {}, files: [] }, idx = 0, audio = null, actx = null, analyser = null, timer = null, mouths = {}, lines = [], lastSpeaker = '', stopped = false, ended = false;
+  var stage = document.getElementById('stage');
+
+  function log(m) { try { fetch('/log?m=' + encodeURIComponent(m)); } catch (e) {} }
+  function has(f) { return sozai.files.indexOf(f) >= 0; }
+  function sozaiUrl(f) { return '/files/sozai/' + f.split('/').map(encodeURIComponent).join('/'); }
+  function el(tag, cls, parent, style) { var e = document.createElement(tag); if (cls) e.className = cls; if (style) Object.assign(e.style, style); if (parent) parent.appendChild(e); return e; }
+  function layoutOf(type) { var o = (sozai.conf.types || {})[type] || {}, b = LAYOUT[type] || LAYOUT['デスク']; return Object.assign({}, b, o, { frame: Object.assign({}, b.frame, o.frame || {}) }); }
+  function img(src, parent) { var i = el('img', 'full', parent); i.src = src; return i; }
+
+  // ---- 仮の人物（口の大きさは 閉 0／半 1／開 2）----
+  function phPerson(parent, name, cx, pose) {
+    var stand = pose === '立つ', s = stand ? 1.15 : 1, headY = stand ? 400 : 590, headR = 70 * s, bodyTop = headY + headR - 10;
+    var p = el('div', 'ph-person', parent, { left: cx + 'px', top: '0px' });
+    el('div', 'body', p, { left: -120 * s + 'px', top: bodyTop + 'px', width: 240 * s + 'px', height: (920 - bodyTop) + 'px', background: COLORS[name] || '#4a6fa5' });
+    el('div', 'hair', p, { left: -headR - 8 + 'px', top: headY - headR - 14 + 'px', width: headR * 2 + 16 + 'px', height: headR * 1.2 + 'px' });
+    el('div', 'head', p, { left: -headR + 'px', top: headY - headR + 'px', width: headR * 2 + 'px', height: headR * 2 + 'px' });
+    var m = el('div', 'mouth', p, { left: -18 * s + 'px', top: headY + 28 * s + 'px', width: 36 * s + 'px', height: 6 + 'px' });
+    var n = el('div', 'name', p, { left: '0px', top: bodyTop + 40 + 'px' }); n.textContent = name;
+    return { set: function (lv) { m.style.height = [6, 14, 26][lv] * s + 'px'; } };
+  }
+  // ---- 本物の人物（口の閉・開・半の PNG を切り替える）----
+  function realPerson(parent, name, pose) {
+    var base = '人物/' + name + '_' + pose + '_';
+    if (!has(base + '閉.png')) return null;
+    var c = img(sozaiUrl(base + '閉.png'), parent), o = has(base + '開.png') ? img(sozaiUrl(base + '開.png'), parent) : null, h = has(base + '半.png') ? img(sozaiUrl(base + '半.png'), parent) : null;
+    function show(lv) { c.style.visibility = lv === 0 || (!o && !h) ? 'visible' : 'hidden'; if (h) h.style.visibility = lv === 1 ? 'visible' : 'hidden'; if (o) o.style.visibility = (lv === 2 || (lv === 1 && !h)) ? 'visible' : 'hidden'; }
+    show(0); return { set: show };
+  }
+  function addMouth(name, m) { (mouths[name] = mouths[name] || []).push(m); }
+
+  // ---- 場面を組む（小窓にも使う）----
+  function buildScene(parent, sc, isMini) {
+    var L = layoutOf(sc.type), root = el('div', 'scene full', parent);
+    // 背景
+    var bg = sc.corner && has('背景_' + sc.corner + '.png') ? '背景_' + sc.corner + '.png' : '背景.png';
+    if (has(bg)) img(sozaiUrl(bg), root); else { var b = el('div', 'full ph-bg', root); el('div', 'ph-grid', b); }
+    // パネル
+    if (!isMini && (sc.panelFile || sc.type !== '図表全画面')) {
+      var f = L.frame, fr = el('div', 'frame' + (sc.type === '図表全画面' ? ' full16' : ''), root, { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.h + 'px' });
+      if (sc.panelFile) { var pb = el('div', 'pbox', fr, { transform: 'scale(' + (f.w / PW) + ',' + (f.h / PH) + ')' }); drawPanel(pb, sc.panelFile, sc.mini); }
+      else if (!has('モニター縁.png')) fr.style.background = 'linear-gradient(#123a63,#0b2545)';
+    } else if (isMini) {
+      var f2 = layoutOf('デスク').frame; el('div', 'frame', root, { left: f2.x + 'px', top: f2.y + 'px', width: f2.w + 'px', height: f2.h + 'px', background: 'linear-gradient(#123a63,#0b2545)' });
+    }
+    if (has('モニター縁.png') && sc.type !== '図表全画面') img(sozaiUrl('モニター縁.png'), root);
+    // 人物
+    var seats = Object.keys(L.seats), who = sc.who || [];
+    if (sc.type === 'ひとり' || sc.type === 'パネル解説') who = who.slice(0, 1);
+    if (sc.type !== '図表全画面') who.forEach(function (name, i) {
+      var pose = seats[Math.min(i, seats.length - 1)]; if (!pose) return;
+      addMouth(name, realPerson(root, name, pose) || phPerson(root, name, L.seats[pose], pose));
+    });
+    // デスク・番組名
+    if (L.desk) { if (has('デスク.png')) img(sozaiUrl('デスク.png'), root); else el('div', 'ph-desk', root); }
+    if (L.desk) { if (has('番組名.png')) img(sozaiUrl('番組名.png'), root); else { var lg = el('div', 'ph-logo', root); lg.textContent = '週刊MSニュース'; } }
+    // 小窓（図表全画面で「小窓：あり」）
+    if (sc.type === '図表全画面' && sc.mini && !isMini && L.mini) {
+      var mb = el('div', 'mini', root, { left: L.mini.x + 'px', top: L.mini.y + 'px', width: L.mini.w + 'px', height: L.mini.h + 'px' });
+      var inner = buildScene(mb, { type: 'デスク', who: sc.who, corner: sc.corner }, true);
+      inner.style.transform = 'scale(' + (L.mini.w / W) + ')';
+    }
+    return root;
+  }
+
+  // ---- パネル（画像・ページ・ひな型）----
+  function drawPanel(box, p, srcInBand) {
+    if (p.kind === 'img') { var i = el('img', '', box); i.src = p.url; return; }
+    if (p.kind === 'html') { var fr = el('iframe', '', box); fr.src = p.url; fr.setAttribute('scrolling', 'no'); return; }
+    var t = parseMd(p.text || ''), wrap = el('div', 'tpl', box);
+    if (t.head['題']) el('h1', '', wrap).textContent = t.head['題'];
+    var kind = t.head['型'] || '';
+    if (/棒/.test(kind)) {
+      var rows = t.data.map(function (r) { return { lab: r[0], v: Number(String(r[1] || '').replace(/[,，]/g, '')) || 0 }; }).filter(function (r) { return r.lab; });
+      var max = Math.max.apply(null, rows.map(function (r) { return r.v; }).concat([1])), cs = ['#2a9d8f', '#3a6ea5', '#e07a3f', '#7b6fa8', '#c8a24a', '#5c946e'];
+      var bars = el('div', 'bars', wrap);
+      rows.forEach(function (r, k) {
+        var b = el('div', 'bar', bars); el('div', 'lab', b).textContent = r.lab;
+        var tr = el('div', 'track', b), pct = r.v / max * 80;
+        el('div', 'fill', tr, { width: pct + '%', background: cs[k % cs.length] });
+        el('div', 'val', tr, { left: pct + '%' }).textContent = r.v.toLocaleString() + (t.head['単位'] ? ' ' + t.head['単位'] : '');
+      });
+    } else if (/表/.test(kind)) {
+      var tb = el('table', 'tbl', wrap);
+      t.data.forEach(function (r, k) { var tr2 = el('tr', '', tb); r.forEach(function (c) { el(k === 0 ? 'th' : 'td', '', tr2).textContent = c; }); });
+    } else {
+      var ul = el('ul', 'pts', wrap);
+      t.points.concat(t.points.length ? [] : t.data.map(function (r) { return r.join('、'); })).slice(0, 5).forEach(function (s) { el('li', '', ul).textContent = s; });
+    }
+    if (t.head['出典'] && !srcInBand) { var sr = el('div', 'src', wrap); sr.textContent = '出典：' + t.head['出典']; }
+  }
+  function parseMd(text) {
+    var head = {}, data = [], points = [];
+    text.replace(/^﻿/, '').split(/\r?\n/).forEach(function (l) {
+      l = l.trim(); if (!l || /^#/.test(l)) return;
+      var m = l.match(/^(型|題|出典|単位|色)\s*[:：]\s*(.*)$/); if (m) { head[m[1]] = m[2].trim(); return; }
+      if (/^[-・●]\s*/.test(l)) { points.push(l.replace(/^[-・●]\s*/, '')); return; }
+      data.push(l.split(/\s*[,，、\t]\s*/));
+    });
+    return { head: head, data: data, points: points };
+  }
+
+  // ---- 口の動き：今の秒で話している人を決め、その人の口を音の大きさで開け閉めする ----
+  var buf = null;
+  function level() {
+    if (!analyser) return (Math.floor(Date.now() / 120) % 2) ? 2 : 0;   // 音を測れないときは交互に
+    analyser.getByteTimeDomainData(buf); var s = 0;
+    for (var i = 0; i < buf.length; i++) { var v = (buf[i] - 128) / 128; s += v * v; }
+    var r = Math.sqrt(s / buf.length); return r > 0.09 ? 2 : r > 0.035 ? 1 : 0;
+  }
+  var holdWho = '';
+  function mouthTick() {
+    if (holdWho) { Object.keys(mouths).forEach(function (n) { mouths[n].forEach(function (m) { m.set(n === holdWho ? 2 : 0); }); }); return; }
+    var t = audio ? audio.currentTime : 0, who = '';
+    for (var i = 0; i < lines.length; i++) if (t >= lines[i].start && t < lines[i].start + lines[i].duration) { who = lines[i].speaker; break; }
+    var lv = who && audio && !audio.paused ? level() : 0;
+    Object.keys(mouths).forEach(function (n) { mouths[n].forEach(function (m) { m.set(n === who ? lv : 0); }); });
+    if (who !== lastSpeaker) { lastSpeaker = who; if (who) log('話し手：' + who + '（' + t.toFixed(1) + '秒）'); }
+  }
+  setInterval(mouthTick, 50);
+  function connect(a) {
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      var src = actx.createMediaElementSource(a); analyser = actx.createAnalyser(); analyser.fftSize = 1024; buf = new Uint8Array(analyser.fftSize);
+      src.connect(analyser); analyser.connect(actx.destination);
+    } catch (e) { analyser = null; }
+  }
+
+  // ---- 場面を流す ----
+  function setBand(sc) {
+    var band = document.getElementById('band'), src = sc.panelFile && sc.panelFile.kind === 'md' ? (parseMd(sc.panelFile.text).head['出典'] || '') : '';
+    document.getElementById('corner').textContent = sc.corner || ''; document.getElementById('corner').style.display = sc.corner ? '' : 'none';
+    document.getElementById('cap').textContent = sc.caption || '';
+    document.getElementById('src').textContent = sc.mini && src ? '出典：' + src : '';
+    band.style.display = sc.caption || sc.corner ? 'flex' : 'none';
+  }
+  function show(i) {
+    clearTimeout(timer); if (audio) { audio.pause(); audio = null; }
+    var sc = ep.scenes[i]; idx = i; mouths = {}; lines = []; lastSpeaker = '';
+    stage.innerHTML = ''; buildScene(stage, sc, false); setBand(sc);
+    log('場面 ' + (sc.no || i + 1) + '（' + sc.type + (sc.mini ? '・小窓' : '') + '）' + (sc.voiceFile ? '：声 ' + sc.voiceFile.folder : ''));
+    preload(i + 1);
+    if (HOLD) {   // 試し：止めて見せる。話す人の口を開けておく
+      var first = sc.voiceFile && sc.voiceFile.lines[0] ? sc.voiceFile.lines[0].speaker : (sc.who || [])[0];
+      holdWho = first || '';
+      return;
+    }
+    if (sc.voiceFile) {
+      lines = sc.voiceFile.lines; audio = new Audio(sc.voiceFile.url); connect(audio);
+      audio.addEventListener('ended', function () { timer = setTimeout(next, 600); });
+      audio.addEventListener('error', function () { log('声を流せません：' + sc.voiceFile.folder); timer = setTimeout(next, 2000); });
+      var pr = audio.play();
+      if (pr && pr.catch) pr.catch(function () { if (window.obsstudio) { timer = setTimeout(function () { show(i); }, 3000); } else document.getElementById('tap').style.display = 'flex'; });
+    } else timer = setTimeout(next, (sc.sec || 8) * 1000);
+  }
+  function preload(i) {
+    var sc = ep.scenes[i]; if (!sc) return;
+    if (sc.panelFile && sc.panelFile.kind === 'img') { var im = new Image(); im.src = sc.panelFile.url; }
+    if (sc.voiceFile) { var a = new Audio(); a.preload = 'auto'; a.src = sc.voiceFile.url; }
+  }
+  function next() {
+    // 場面ごとに進行表を読み直す（当日の差し替えを入れるため）
+    load(function () {
+      if (idx + 1 >= ep.scenes.length) { ended = true; stage.innerHTML = ''; document.getElementById('band').style.display = 'none'; document.getElementById('end').style.display = 'flex'; log('番組の終わり'); return; }
+      show(idx + 1);
+    });
+  }
+  function load(cb) {
+    fetch('/api/episode?ep=' + encodeURIComponent(EP) + '&t=' + Date.now()).then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.ok) { log('回を読めません：' + j.error); return; }
+      ep = j; sozai = j.sozai || sozai; if (cb) cb();
+    }).catch(function () { setTimeout(function () { load(cb); }, 3000); });
+  }
+  // 止める（停止.txt）
+  setInterval(function () {
+    fetch('/api/state?ep=' + encodeURIComponent(EP) + '&t=' + Date.now()).then(function (r) { return r.json(); }).then(function (j) {
+      if (j.stopped === stopped) return; stopped = j.stopped;
+      document.getElementById('stop').style.display = stopped ? 'flex' : 'none';
+      if (stopped) { clearTimeout(timer); if (audio) audio.pause(); log('停止：札を出し、音を止めました'); }
+      else if (!ended && !HOLD) { log('再開'); if (audio) audio.play(); else show(idx); }
+    }).catch(function () {});
+  }, 3000);
+  document.getElementById('tap').addEventListener('click', function () { document.getElementById('tap').style.display = 'none'; if (actx) actx.resume(); show(idx); });
+
+  load(function () {
+    if (!ep.scenes.length) { log('場面がありません'); return; }
+    log('回「' + ep.ep + '」 場面 ' + ep.scenes.length + ' を流します' + (ep.problems.length ? '（気になること：' + ep.problems.join(' ／ ') + '）' : ''));
+    show(Math.min(START, ep.scenes.length) - 1);
+  });
+})();
+</script>
+</body>
+</html>
