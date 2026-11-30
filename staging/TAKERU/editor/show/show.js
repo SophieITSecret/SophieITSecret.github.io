@@ -1,5 +1,5 @@
 // ============================================================
-// 週刊MSニュースの番組の係　2026-12-01 TAKERU担当（T）
+// 組み場（くみば）の係：週刊MSニュースを組み立てて流す　2026-12-01 TAKERU担当（T）。名前は牧村さんの命名（12/02）
 //   牧村さんの承認（R-20261201-S-22）：画面の型5つ・寸法の決まり。T への依頼：番組ページの試作。
 //   開票ライブの係（editor/panel/live.js）と同じ形。番組ページ（show.html）を OBS のブラウザの部品で映す。
 //
@@ -137,11 +137,11 @@ const server = http.createServer((req, res) => {
   } catch (e) { console.log(stamp(), 'エラー：', e.message); send(res, 500, 'text/plain; charset=utf-8', 'エラー') }
 })
 server.on('error', e => {
-  if (e.code === 'EADDRINUSE') { console.log('週刊MSニュースの係は、もう動いています（ほかの窓）。この窓は閉じてかまいません。'); process.exit(3) }
+  if (e.code === 'EADDRINUSE') { console.log('組み場の係は、もう動いています（ほかの窓）。この窓は閉じてかまいません。'); process.exit(3) }
   throw e
 })
 server.listen(PORT, '127.0.0.1', () => {
-  console.log('週刊MSニュースの係が動いています： http://localhost:' + PORT + '/')
+  console.log('組み場（週刊MSニュース）の係が動いています： http://localhost:' + PORT + '/')
   console.log('  番組の置き場：' + SHOW + (fs.existsSync(SHOW) ? '' : '（まだありません）'))
   console.log('  声の置き場　：' + VOICE)
   console.log('  流す回　　　：' + (pickEpisode() || '（まだありません）'))
