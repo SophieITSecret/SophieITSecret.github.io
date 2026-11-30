@@ -369,6 +369,15 @@ async function tick() {
   timer = setTimeout(tick, state.mode === 'fast' ? FAST : SLOW)
 }
 
+// 二重に動かない用心（自動の起動と手の起動が重なると、同じ依頼を2回作る）：このパソコンの中の決まった口をふさいでおく
+const LOCK_PORT = Number(process.env.VOICE_LOCK_PORT || 3110)
+const lock = require('net').createServer().on('error', () => {
+  console.log('声の工房の係は、もう動いています（ほかの窓）。この窓は閉じてかまいません。')
+  process.exit(3)
+})
+lock.listen(LOCK_PORT, '127.0.0.1', start)
+
+function start() {
 ensureDirs()
 console.log('声の工房の係が動いています')
 console.log('  置き場：' + BOX)
@@ -376,3 +385,4 @@ console.log('  見回り：ふだん ' + SLOW / 1000 + '秒ごと／制作モー
 console.log('  知らせ：' + (NOTIFY_TO ? 'メールで送る' : '送らない（secrets.json に voice.notifyTo が無い）'))
 console.log('この窓を閉じると止まります。')
 tick()
+}
