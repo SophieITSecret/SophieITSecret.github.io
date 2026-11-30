@@ -379,6 +379,7 @@ lock.listen(LOCK_PORT, '127.0.0.1', start)
 
 function start() {
 ensureDirs()
+try { readTable() } catch (e) { problem('声の表を読めません：' + e.message) }   // 無ければひな型を作る（先に見られるように）
 console.log('声の工房の係が動いています')
 console.log('  置き場：' + BOX)
 console.log('  見回り：ふだん ' + SLOW / 1000 + '秒ごと／制作モード ' + FAST / 1000 + '秒ごと')
