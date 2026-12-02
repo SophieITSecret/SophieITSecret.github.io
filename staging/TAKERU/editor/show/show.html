@@ -324,7 +324,16 @@
     var c = sozai.conf['音楽'] || {};
     return { vol: Math.min(1, numOr(c['大きさ'], 1)), duck: Math.min(1, numOr(c['声の下'], 0.25)), sink: numOr(c['沈む秒'], 1.5), fade: numOr(c['消える秒'], 1) };
   }
-  function playMus() { if (!mus || paused || stopped) return; var pr = mus.play(); if (pr && pr.catch) pr.catch(function () {}); }
+  // ブラウザはクリックの前は音を出させない。曲だけの場面（声なし）でも「クリックすると始まります」を出し、場面の時計を止めて待つ（S-51）
+  function playMus() {
+    if (!mus || paused || stopped) return;
+    var pr = mus.play();
+    if (pr && pr.catch) pr.catch(function (e) {
+      if (window.obsstudio || (e && e.name !== 'NotAllowedError')) { log('音楽を流せません：' + musName + '（' + (e && e.name) + '）'); return; }
+      clearTimeout(timer); timerFn = null;
+      if (document.getElementById('tap').style.display !== 'flex') { document.getElementById('tap').style.display = 'flex'; log('音楽：ブラウザがクリックを待っています（クリックで場面の頭から）'); }
+    });
+  }
   function dropMus() {   // 今の曲を「消えていく曲」に回す
     if (!mus) return;
     musOld.push(mus); mus = null; musName = '';
