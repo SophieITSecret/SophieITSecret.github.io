@@ -179,8 +179,14 @@
       var tb = el('table', 'tbl', wrap);
       t.data.forEach(function (r, k) { var tr2 = el('tr', '', tb); r.forEach(function (c) { el(k === 0 ? 'th' : 'td', '', tr2).textContent = c; }); });
     } else {
-      var ul = el('ul', 'pts', wrap);
-      t.points.concat(t.points.length ? [] : t.data.map(function (r) { return r.join('、'); })).slice(0, 5).forEach(function (s) { el('li', '', ul).textContent = s; });
+      var ul = el('ul', 'pts', wrap), items = [];
+      t.points.concat(t.points.length ? [] : t.data.map(function (r) { return r.join('、'); })).slice(0, 5).forEach(function (s) { var li = el('li', '', ul); li.textContent = s; items.push(li); });
+      // 1行ずつ出す（S-45 牧村さんの決定）：「間隔: 声」＝声のせりふごと、「間隔: 4」＝4秒ごと。書かなければ全部出す
+      var iv = (t.head['間隔'] || '').trim();
+      if (iv && !HOLD) {
+        items.forEach(function (li, k) { if (k > 0) { li.style.opacity = '0'; li.style.transition = 'opacity .5s'; } });
+        reveal = { voice: /声/.test(iv), sec: Number(iv.replace(/[^\d.]/g, '')) || 4, items: items, shown: 1 };
+      }
     }
     if (t.head['出典'] && !srcInBand) { var sr = el('div', 'src', wrap); sr.textContent = '出典：' + t.head['出典']; }
   }
@@ -188,7 +194,7 @@
     var head = {}, data = [], points = [];
     text.replace(/^﻿/, '').split(/\r?\n/).forEach(function (l) {
       l = l.trim(); if (!l || /^#/.test(l)) return;
-      var m = l.match(/^(型|題|出典|単位|色)\s*[:：]\s*(.*)$/); if (m) { head[m[1]] = m[2].trim(); return; }
+      var m = l.match(/^(型|題|出典|単位|色|間隔)\s*[:：]\s*(.*)$/); if (m) { head[m[1]] = m[2].trim(); return; }
       if (/^[-・●]\s*/.test(l)) { points.push(l.replace(/^[-・●]\s*/, '')); return; }
       data.push(l.split(/\s*[,，、\t]\s*/));
     });
@@ -213,6 +219,21 @@
     if (who !== lastSpeaker) { lastSpeaker = who; if (who) log('話し手：' + who + '（' + t.toFixed(1) + '秒）'); }
   }
   setInterval(mouthTick, 50);
+
+  // ---- 要点を1行ずつ出す（S-45）。場面の時計：声があれば声の秒、無ければ場面が始まってからの秒（一時停止の間は進まない）----
+  var reveal = null, sceneT0 = 0, pausedAt = 0, pausedTotal = 0;
+  function sceneClock() {
+    if (audio) return audio.currentTime;
+    return ((pausedAt || Date.now()) - sceneT0 - pausedTotal) / 1000;
+  }
+  function revealTick() {
+    if (!reveal || reveal.shown >= reveal.items.length) return;
+    var t = sceneClock(), k = reveal.shown;
+    // 声：k番目のせりふの始まり（せりふが足りなければ、最後のせりふのあと順に）／秒：k×間隔
+    var due = reveal.voice ? (lines[k] ? lines[k].start : (lines.length ? lines[lines.length - 1].start + (k - lines.length + 1) * 2 : k * reveal.sec)) : k * reveal.sec;
+    if (t >= due) { reveal.items[k].style.opacity = '1'; reveal.shown++; log('要点 ' + reveal.shown + '/' + reveal.items.length + ' を出しました（' + t.toFixed(1) + '秒）'); }
+  }
+  setInterval(revealTick, 100);
   function connect(a) {
     try {
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
@@ -247,6 +268,7 @@
   function show(i) {
     clearTimeout(timer); timerFn = null; remain = 0; if (audio) { audio.pause(); audio = null; }
     var sc = ep.scenes[i]; idx = i; mouths = {}; lines = []; lastSpeaker = '';
+    reveal = null; sceneT0 = Date.now(); pausedAt = 0; pausedTotal = 0;   // 要点の1行ずつは場面ごとに数え直す
     stage.innerHTML = ''; buildScene(stage, sc, false); setBand(sc);
     log('場面 ' + (sc.no || i + 1) + '（' + sc.type + (sc.mini ? '・小窓' : '') + '）' + (sc.voiceFile ? '：声 ' + sc.voiceFile.folder : ''));
     preload(i + 1);
@@ -273,6 +295,7 @@
   function pauseNow() {
     if (timerFn) { remain = Math.max(0, timerDue - Date.now()); clearTimeout(timer); }
     if (audio) audio.pause();
+    if (!pausedAt) pausedAt = Date.now();
   }
 
   // ---- 操作（S-42：リハーサルで場面を飛ばす）。→ 次、← 前、スペース 止める・続ける、Home 頭から ----
@@ -300,6 +323,7 @@
     if (paused) { pauseNow(); log('操作：一時停止'); }
     else {
       log('操作：再開');
+      if (pausedAt) { pausedTotal += Date.now() - pausedAt; pausedAt = 0; }
       if (audio && !audio.ended) { var pr = audio.play(); if (pr && pr.catch) pr.catch(function () {}); }
       if (remain > 0 && timerFn) arm(timerFn, remain);
       else if (remain > 0) arm(next, remain);
