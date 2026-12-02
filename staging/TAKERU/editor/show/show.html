@@ -245,7 +245,7 @@
     s.style.bottom = (sc.caption && !hasDesk ? 1080 - 932 + 12 : 60) + 'px';   // 帯があるときは帯の上に
   }
   function show(i) {
-    clearTimeout(timer); if (audio) { audio.pause(); audio = null; }
+    clearTimeout(timer); timerFn = null; remain = 0; if (audio) { audio.pause(); audio = null; }
     var sc = ep.scenes[i]; idx = i; mouths = {}; lines = []; lastSpeaker = '';
     stage.innerHTML = ''; buildScene(stage, sc, false); setBand(sc);
     log('場面 ' + (sc.no || i + 1) + '（' + sc.type + (sc.mini ? '・小窓' : '') + '）' + (sc.voiceFile ? '：声 ' + sc.voiceFile.folder : ''));
@@ -257,12 +257,84 @@
     }
     if (sc.voiceFile) {
       lines = sc.voiceFile.lines; audio = new Audio(sc.voiceFile.url); connect(audio);
-      audio.addEventListener('ended', function () { timer = setTimeout(next, 600); });
-      audio.addEventListener('error', function () { log('声を流せません：' + sc.voiceFile.folder); timer = setTimeout(next, 2000); });
-      var pr = audio.play();
-      if (pr && pr.catch) pr.catch(function () { if (window.obsstudio) { timer = setTimeout(function () { show(i); }, 3000); } else document.getElementById('tap').style.display = 'flex'; });
-    } else timer = setTimeout(next, (sc.sec || 8) * 1000);
+      audio.addEventListener('ended', function () { arm(next, 600); });
+      audio.addEventListener('error', function () { log('声を流せません：' + sc.voiceFile.folder); arm(next, 2000); });
+      if (!paused) {
+        var pr = audio.play();
+        if (pr && pr.catch) pr.catch(function () { if (window.obsstudio) { timer = setTimeout(function () { show(i); }, 3000); } else document.getElementById('tap').style.display = 'flex'; });
+      }
+    } else arm(next, (sc.sec || 8) * 1000);
+    if (paused) pauseNow();
+    updateCtl();
   }
+  // 場面の残りの時間（声の無い場面・声のあとの間）。一時停止で止め、再開で続きから
+  var timerFn = null, timerDue = 0, remain = 0, paused = false;
+  function arm(fn, ms) { clearTimeout(timer); timerFn = fn; timerDue = Date.now() + ms; timer = setTimeout(function () { timerFn = null; fn(); }, ms); }
+  function pauseNow() {
+    if (timerFn) { remain = Math.max(0, timerDue - Date.now()); clearTimeout(timer); }
+    if (audio) audio.pause();
+  }
+
+  // ---- 操作（S-42：リハーサルで場面を飛ばす）。→ 次、← 前、スペース 止める・続ける、Home 頭から ----
+  function finish() {
+    clearTimeout(timer); timerFn = null; if (audio) { audio.pause(); audio = null; }
+    ended = true; stage.innerHTML = ''; ['band', 'corner', 'src'].forEach(function (k) { document.getElementById(k).style.display = 'none'; });
+    document.getElementById('end').style.display = 'flex'; log('番組の終わり'); updateCtl();
+  }
+  function go(to, why) {
+    if (!ep || !ep.scenes.length) return;
+    load(function () {
+      var n = ep.scenes.length;
+      if (to >= n) { log('操作：' + why + '（番組の終わりへ）'); finish(); return; }
+      to = Math.max(0, to);
+      ended = false; document.getElementById('end').style.display = 'none';
+      log('操作：' + why + '（場面 ' + (ep.scenes[to].no || to + 1) + '）');
+      show(to);
+    });
+  }
+  function goNext() { go(ended ? ep.scenes.length : idx + 1, '次の場面へ'); }
+  function goPrev() { go(ended ? ep.scenes.length - 1 : idx - 1, '前の場面へ'); }
+  function togglePause() {
+    if (ended) return;
+    paused = !paused;
+    if (paused) { pauseNow(); log('操作：一時停止'); }
+    else {
+      log('操作：再開');
+      if (audio && !audio.ended) { var pr = audio.play(); if (pr && pr.catch) pr.catch(function () {}); }
+      if (remain > 0 && timerFn) arm(timerFn, remain);
+      else if (remain > 0) arm(next, remain);
+      remain = 0;
+    }
+    updateCtl();
+  }
+  document.addEventListener('keydown', function (e) {
+    var k = e.key;
+    if (k === 'ArrowRight' || k === 'PageDown' || k === 'n' || k === 'N') { e.preventDefault(); goNext(); }
+    else if (k === 'ArrowLeft' || k === 'PageUp' || k === 'p' || k === 'P') { e.preventDefault(); goPrev(); }
+    else if (k === ' ' || k === 'Spacebar') { e.preventDefault(); togglePause(); }
+    else if (k === 'Home') { e.preventDefault(); go(0, '頭から'); }
+  });
+  // 画面のボタン：ふつうのブラウザで見るときだけ（OBS の中・止めて見るときは作らない。配信に映らないように）
+  var ctl = null;
+  if (!window.obsstudio && !HOLD) {
+    ctl = el('div', '', document.body, { position: 'absolute', right: '24px', bottom: '24px', display: 'none', gap: '10px', alignItems: 'center', zIndex: 70,
+      background: 'rgba(0,0,0,.65)', color: '#fff', padding: '10px 14px', borderRadius: '10px', fontSize: '24px' });
+    var mk = function (t, f) { var b = el('button', '', ctl, { fontSize: '24px', padding: '6px 14px', cursor: 'pointer' }); b.textContent = t; b.addEventListener('click', function (e) { e.stopPropagation(); f(); }); return b; };
+    mk('◀ 前', goPrev); var pb = mk('⏸ 止める', togglePause); mk('次 ▶', goNext);
+    var pos = el('span', '', ctl, { marginLeft: '8px' }), hideT = null;
+    document.addEventListener('mousemove', function () { ctl.style.display = 'flex'; clearTimeout(hideT); hideT = setTimeout(function () { ctl.style.display = 'none'; }, 3000); });
+    ctl.pb = pb; ctl.pos = pos;
+  }
+  function updateCtl() {
+    if (!ctl || !ep) return;
+    ctl.pb.textContent = paused ? '▶ 続ける' : '⏸ 止める';
+    ctl.pos.textContent = ended ? '終わり' : '場面 ' + (idx + 1) + '/' + ep.scenes.length;
+  }
+  // 試し用：?auto=next@3,prev@9,pause@11,resume@13（秒）で操作を流す
+  if (q.get('auto')) q.get('auto').split(',').forEach(function (s) {
+    var m = s.match(/^(next|prev|pause|resume|home)@([\d.]+)$/); if (!m) return;
+    setTimeout(function () { ({ next: goNext, prev: goPrev, pause: function () { if (!paused) togglePause(); }, resume: function () { if (paused) togglePause(); }, home: function () { go(0, '頭から'); } })[m[1]](); }, Number(m[2]) * 1000);
+  });
   function preload(i) {
     var sc = ep.scenes[i]; if (!sc) return;
     if (sc.panelFile && sc.panelFile.kind === 'img') { var im = new Image(); im.src = sc.panelFile.url; }
@@ -271,7 +343,7 @@
   function next() {
     // 場面ごとに進行表を読み直す（当日の差し替えを入れるため）
     load(function () {
-      if (idx + 1 >= ep.scenes.length) { ended = true; stage.innerHTML = ''; ['band', 'corner', 'src'].forEach(function (k) { document.getElementById(k).style.display = 'none'; }); document.getElementById('end').style.display = 'flex'; log('番組の終わり'); return; }
+      if (idx + 1 >= ep.scenes.length) { finish(); return; }
       show(idx + 1);
     });
   }
