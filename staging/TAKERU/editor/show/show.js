@@ -103,7 +103,7 @@ function sozai() {
 }
 
 // 重ね物（牧村さんの希望 12/02）：回のフォルダと 素材\ の 重ね.md の表。文字・矢印・丸・四角・画像を、場面と時刻を決めて重ねる
-//   | 場面 | 種類 | 中身 | 位置 | 大きさ | 色 | 出る | 消える |
+//   | 場面 | 種類 | 中身 | 位置 | 大きさ | 色 | 出る | 消える | 動き |（動きの列は無くてよい）
 //   場面＝番号・2-4・2,5・全部。位置＝px（1920×1080）。頭に「パネル」でパネルの 1600×900 の中の位置。出る・消える＝空・3秒・声2
 const COLOR = { 赤: '#e63946', 黄: '#ffd166', 白: '#ffffff', 黒: '#111111', 紺: '#0b2545', 緑: '#2a9d8f', 青: '#2f6fd6', 橙: '#f4a261' }
 const KINDS = { 文字: 'text', 矢印: 'arrow', 丸: 'circle', 四角: 'rect', 画像: 'image' }
@@ -118,7 +118,7 @@ function parseOverlays(text, where, ep, problems) {
   const hi = rows.findIndex(r => r.includes('種類') && r.some(c => /場面/.test(c)))
   if (hi < 0) { if (rows.length) problems.push(`${where}：「場面」「種類」の見出しの表がありません`); return [] }
   const head = rows[hi], col = n => head.findIndex(c => c.replace(/\s/g, '') === n)
-  const C = { sc: head.findIndex(c => /場面/.test(c)), kind: col('種類'), body: col('中身'), pos: col('位置'), size: col('大きさ'), color: col('色'), on: col('出る'), off: col('消える') }
+  const C = { sc: head.findIndex(c => /場面/.test(c)), kind: col('種類'), body: col('中身'), pos: col('位置'), size: col('大きさ'), color: col('色'), on: col('出る'), off: col('消える'), anim: col('動き') }
   const out = []
   // 行の数え方：見出しと区切り線を除いた、表の中の何行目か
   rows.slice(hi + 1).filter(r => !r.every(c => /^:?-+:?$/.test(c) || !c)).forEach((r, k) => {
@@ -153,8 +153,11 @@ function parseOverlays(text, where, ep, problems) {
     const color = COLOR[cname] || (/^#[0-9a-f]{3,8}$/i.test(cname) ? cname : '')
     if (cname && !color) bad(`色「${colRaw}」が分かりません（${Object.keys(COLOR).join('・')} か #ff0000）`)
     const on = parseWhen(cell(C.on), '出る', bad), off = parseWhen(cell(C.off), '消える', bad)
+    // 動き（出るときの見せ方）：空・ふわ＝ふわっと、ポン＝弾んで出る、スッ＝右から滑り込む（12/02）
+    const animRaw = cell(C.anim), anim = { '': '', ふわ: '', ポン: 'pop', ぽん: 'pop', スッ: 'slide', すっ: 'slide' }[animRaw]
+    if (anim === undefined) bad(`動き「${animRaw}」が分かりません（ポン・スッ・ふわ）`)
     if (!ok) return
-    out.push({ id: where + ':' + (k + 1), row: k + 1, where, all, scenes: nums, kind, body, url, panel, pts, size: Number(cell(C.size)) || 0, color, plate, on, off })
+    out.push({ id: where + ':' + (k + 1), row: k + 1, where, all, scenes: nums, kind, body, url, panel, pts, size: Number(cell(C.size)) || 0, color, plate, on, off, anim })
   })
   return out
 }

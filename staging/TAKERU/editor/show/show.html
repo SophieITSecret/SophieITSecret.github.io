@@ -279,8 +279,17 @@
         svgEl('polygon', { fill: col, points: [g.x2, g.y2, bx - uy * hw / 2, by + ux * hw / 2, bx + uy * hw / 2, by - ux * hw / 2].join(' ') }, e);
       }
     }
+    // 動きの中心：文字・画像はその真ん中、図形は図形の真ん中（SVG は画面いっぱいなので、中心を px で指定）
+    if (o.kind === 'arrow') e.style.transformOrigin = g.x2 + 'px ' + g.y2 + 'px';
+    else if (o.kind === 'circle' || o.kind === 'rect') e.style.transformOrigin = (g.x + g.w / 2) + 'px ' + (g.y + g.h / 2) + 'px';
+    else e.style.transformOrigin = 'center';
     e.style.opacity = '0'; return e;
   }
+  // 出るときの動き（12/02）：ポン＝小さい所から弾んで出る、スッ＝右から滑り込む
+  var ANIM = {
+    pop: { k: [{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1.15)', offset: .6 }, { opacity: 1, transform: 'scale(1)' }], o: { duration: 450, easing: 'ease-out' } },
+    slide: { k: [{ opacity: 0, transform: 'translateX(90px)' }, { opacity: 1, transform: 'translateX(0)' }], o: { duration: 400, easing: 'cubic-bezier(.2,.8,.2,1)' } }
+  };
   function buildOverlays(sc, i) {
     var want = (ep.overlays || []).filter(function (o) { return forScene(o, sc, i); }), keep = {};
     want.forEach(function (o) { keep[o.id + JSON.stringify(geom(o, sc)) + JSON.stringify(o)] = o; });
@@ -301,7 +310,8 @@
       var o = it.o, on = HOLD || o.all || (t >= when(o.on, 0) && t < when(o.off, Infinity));
       if (on === it.shown) return;
       it.shown = on; it.el.style.opacity = on ? '1' : '0';
-      if (!o.all && !HOLD) log('重ね：' + (on ? '出す' : '消す') + ' ' + o.where + ' ' + o.row + '行目（' + t.toFixed(1) + '秒）');
+      var mv = on && !HOLD && ANIM[o.anim] && it.el.animate ? it.el.animate(ANIM[o.anim].k, ANIM[o.anim].o) : null;
+      if (!o.all && !HOLD) log('重ね：' + (on ? '出す' : '消す') + ' ' + o.where + ' ' + o.row + '行目（' + t.toFixed(1) + '秒）' + (mv ? '・動き ' + o.anim + '（' + mv.playState + '）' : ''));
     });
   }
   setInterval(ovlTick, 100);
