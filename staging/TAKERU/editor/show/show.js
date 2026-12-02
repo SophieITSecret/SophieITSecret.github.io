@@ -37,11 +37,18 @@ const files = dir => { try { return fs.readdirSync(dir, { withFileTypes: true })
 const dirs = dir => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name) } catch { return [] } }
 const mtime = p => { try { return fs.statSync(p).mtimeMs } catch { return 0 } }
 
+// 進行表.md・重ね.md：Google ドライブに置き直すと「進行表 (1).md」になることがある（12/03 実際にあった）。
+// 「進行表.md」と「進行表 (1).md」などのうち、一番新しく保存したものを使う
+function named(dir, base) {
+  const re = new RegExp('^' + base + '(?: \\(\\d+\\))?\\.md$')
+  const c = files(dir).filter(f => re.test(f)).sort((a, b) => mtime(path.join(dir, b)) - mtime(path.join(dir, a)))
+  return c.length ? path.join(dir, c[0]) : ''
+}
 // どの回を流すか：?ep= → SHOW_EPISODE → 名前が日付（8桁）で一番新しいフォルダ → 素材 以外の最初のフォルダ
 function pickEpisode(q) {
   const want = q || process.env.SHOW_EPISODE
-  if (want && fs.existsSync(path.join(SHOW, want, '進行表.md'))) return want
-  const all = dirs(SHOW).filter(d => d !== '素材' && fs.existsSync(path.join(SHOW, d, '進行表.md')))
+  if (want && named(path.join(SHOW, want), '進行表')) return want
+  const all = dirs(SHOW).filter(d => d !== '素材' && named(path.join(SHOW, d), '進行表'))
   // 日付の回：20261205・2026-12-05・2026_12_05 の形（ソフィーの試し 12/01 はハイフン入り）
   const key = d => { const m = d.match(/^(\d{4})[-_]?(\d{2})[-_]?(\d{2})/); return m ? m[1] + m[2] + m[3] : '' }
   const dated = all.filter(key).sort((a, b) => key(a).localeCompare(key(b)) || a.localeCompare(b))
@@ -75,7 +82,7 @@ function findPanel(ep, name) {
   if (!name) return null
   const base = f => f.replace(/\.[^.]+$/, '').replace(/ \(\d+\)$/, '')
   const num = (name.match(/^(\d+)[_\-]/) || [])[1]
-  const pick = d => files(d).filter(f => /\.(png|jpe?g|webp|svg|html|md)$/i.test(f) && f !== '進行表.md')
+  const pick = d => files(d).filter(f => /\.(png|jpe?g|webp|svg|html|md)$/i.test(f) && !/^(進行表|重ね)( \(\d+\))?\.md$/.test(f))
   const find = all => { let c = all.filter(f => base(f) === name || f === name); if (!c.length && num) c = all.filter(f => (f.match(/^(\d+)[_\-]/) || [])[1] === num); return c }
   // パネル\ を先に。無ければ回のフォルダの直下も探す（ソフィーは直下に置いた 12/01）
   let dir = path.join(SHOW, ep, 'パネル'), sub = 'パネル/', c = find(pick(dir))
@@ -177,8 +184,8 @@ function parseOverlays(text, where, ep, problems) {
 function overlays(ep, problems) {
   const list = []
   for (const [dir, where] of [[SOZAI, '素材の重ね'], [path.join(SHOW, ep), '重ね']]) {
-    const f = path.join(dir, '重ね.md')
-    if (fs.existsSync(f)) list.push(...parseOverlays(fs.readFileSync(f, 'utf8'), where, ep, problems))
+    const f = named(dir, '重ね')
+    if (f) list.push(...parseOverlays(fs.readFileSync(f, 'utf8'), where, ep, problems))
   }
   return list
 }
@@ -186,7 +193,9 @@ function overlays(ep, problems) {
 function episode(q) {
   const ep = pickEpisode(q)
   if (!ep) return { ok: false, error: '回のフォルダ（進行表.md のあるもの）がありません：' + SHOW }
-  const { scenes, problems } = parseRundown(fs.readFileSync(path.join(SHOW, ep, '進行表.md'), 'utf8'))
+  const rf = named(path.join(SHOW, ep), '進行表')
+  const { scenes, problems } = parseRundown(fs.readFileSync(rf, 'utf8'))
+  if (path.basename(rf) !== '進行表.md') problems.push(`進行表は「${path.basename(rf)}」を読んでいます（名前を 進行表.md に戻すとよい）`)
   for (const s of scenes) {
     s.panelFile = findPanel(ep, s.panel); if (s.panel && !s.panelFile) problems.push(`場面 ${s.no}：パネル「${s.panel}」が パネル\\ にありません`)
     s.voiceFile = findVoice(s.voice); if (s.voice && !s.voiceFile) problems.push(`場面 ${s.no}：声「${s.voice}」が声の工房の出来上がりにありません`)
