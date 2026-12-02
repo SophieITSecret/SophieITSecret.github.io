@@ -64,6 +64,8 @@
   /* 出典（図表全画面で小窓があるとき、右下に小さく） */
   #src { position: absolute; right: 60px; bottom: 60px; display: none; padding: 6px 16px; border-radius: 6px; background: rgba(255,255,255,.9); color: #333;
          font-size: 30px; z-index: 19; }
+  /* 常に出すロゴ（S-47：素材の ロゴ.png。右下。素材.json の "ロゴ" で right・bottom・w を替えられる） */
+  #logo { position: absolute; display: none; z-index: 30; pointer-events: none; }
   /* 小窓 */
   .mini { position: absolute; overflow: hidden; border: 5px solid #fff; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.5); background: #000; }
   .mini > .scene { transform-origin: 0 0; }
@@ -77,6 +79,7 @@
 <div id="band"><span class="cap" id="cap"></span></div>
 <div id="corner"></div>
 <div id="src"></div>
+<img id="logo" alt="">
 <div class="card" id="stop">しばらくお待ちください</div>
 <div class="card" id="end">ご覧いただき、ありがとうございました</div>
 <div id="tap">クリックすると始まります（OBS では出ません）</div>
@@ -243,13 +246,33 @@
   }
 
   // ---- 場面を流す ----
-  var lastCorner = null, cornerTimer = null;
+  var lastCorner = null, cornerTimer = null, logoBox = null;
+  // ロゴ（S-47）：素材に ロゴ.png があれば全場面の右下に。無い回では出さない
+  function placeLogo() {
+    var lg = document.getElementById('logo'); logoBox = null;
+    if (!has('ロゴ.png')) { lg.style.display = 'none'; return; }
+    var u = sozaiUrl('ロゴ.png');
+    if (lg.getAttribute('src') !== u) {
+      lg.onload = function () { if (ep && ep.scenes[idx] && !ended) setBand(ep.scenes[idx]); };   // 大きさが分かってから置き直す
+      lg.src = u;
+    }
+    if (!lg.naturalWidth) return;
+    var c = Object.assign({ right: 50, bottom: 12 }, sozai.conf['ロゴ'] || {});
+    var w = Number(c.w) || lg.naturalWidth, h = w * lg.naturalHeight / lg.naturalWidth;
+    Object.assign(lg.style, { width: w + 'px', right: c.right + 'px', bottom: c.bottom + 'px', display: 'block' });
+    logoBox = { left: W - c.right - w, top: H - c.bottom - h, bottom: H - c.bottom };
+  }
   function setBand(sc) {
+    placeLogo();
     // 字幕：書いた場面だけ細い帯で出す（S-29）
     // デスクのある型では、デスク正面の番組名の札（y=915〜）に重ならないよう、札の上（y=820）に出す
     var hasDesk = !!layoutOf(sc.type).desk, band = document.getElementById('band');
     document.getElementById('cap').textContent = sc.caption || '';
-    band.style.top = (hasDesk ? 820 : 932) + 'px';
+    var bandTop = hasDesk ? 820 : 932;
+    band.style.top = bandTop + 'px';
+    // ロゴと同じ高さにかかるときは、帯の右端をロゴの手前で止める
+    var lb = logoBox && logoBox.top < bandTop + 88 && logoBox.bottom > bandTop && logoBox.left > W / 2;
+    band.style.right = (lb ? W - logoBox.left + 20 : 60) + 'px';
     band.style.display = sc.caption ? 'flex' : 'none';
     // コーナー名：前の場面とコーナーが替わったときだけ、左上に4秒
     var c = document.getElementById('corner');
@@ -263,7 +286,9 @@
     // 出典：図表全画面で小窓があるときは右下に（パネルの中では小窓に隠れるため）
     var src = sc.panelFile && sc.panelFile.kind === 'md' ? (parseMd(sc.panelFile.text).head['出典'] || '') : '';
     var s = document.getElementById('src'); s.textContent = sc.mini && src ? '出典：' + src : ''; s.style.display = s.textContent ? 'block' : 'none';
-    s.style.bottom = (sc.caption && !hasDesk ? 1080 - 932 + 12 : 60) + 'px';   // 帯があるときは帯の上に
+    var sb = sc.caption && !hasDesk ? 1080 - 932 + 12 : 60;   // 帯があるときは帯の上に
+    if (logoBox && logoBox.left > W / 2 && logoBox.top > H / 2) sb = Math.max(sb, H - logoBox.top + 6);   // 右下のロゴの上に（小窓の縁にかからない幅で）
+    s.style.bottom = sb + 'px';
   }
   function show(i) {
     clearTimeout(timer); timerFn = null; remain = 0; if (audio) { audio.pause(); audio = null; }
@@ -301,7 +326,7 @@
   // ---- 操作（S-42：リハーサルで場面を飛ばす）。→ 次、← 前、スペース 止める・続ける、Home 頭から ----
   function finish() {
     clearTimeout(timer); timerFn = null; if (audio) { audio.pause(); audio = null; }
-    ended = true; stage.innerHTML = ''; ['band', 'corner', 'src'].forEach(function (k) { document.getElementById(k).style.display = 'none'; });
+    ended = true; stage.innerHTML = ''; ['band', 'corner', 'src', 'logo'].forEach(function (k) { document.getElementById(k).style.display = 'none'; });
     document.getElementById('end').style.display = 'flex'; log('番組の終わり'); updateCtl();
   }
   function go(to, why) {
