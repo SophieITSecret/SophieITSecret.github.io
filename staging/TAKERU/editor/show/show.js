@@ -10,7 +10,7 @@
 //
 //   置き場：TAKERU_共有\95_週刊MSニュース\
 //     素材\        … 絵（1920×1080 の透明 PNG。名前の決まりは show.html の頭）と 素材.json（枠の位置などを替えるとき）
-//     <放送日>\    … 進行表.md、パネル\、停止.txt
+//     <放送日>\    … 進行表.md、パネル\、停止.txt、重ね.md（文字・矢印などを重ねる表。素材\重ね.md は毎回）
 //   声：TAKERU_共有\90_声\出来上がり\<依頼名>\ の 全体.mp3 と 台本.json（声の工房が作ったもの）
 //   試し：SHOW_DIR=<試しの95> SHOW_VOICE_DIR=<試しの出来上がり> SHOW_PORT=3201 node show.js
 // ============================================================
@@ -102,6 +102,71 @@ function sozai() {
   return { conf, files: list }
 }
 
+// 重ね物（牧村さんの希望 12/02）：回のフォルダと 素材\ の 重ね.md の表。文字・矢印・丸・四角・画像を、場面と時刻を決めて重ねる
+//   | 場面 | 種類 | 中身 | 位置 | 大きさ | 色 | 出る | 消える |
+//   場面＝番号・2-4・2,5・全部。位置＝px（1920×1080）。頭に「パネル」でパネルの 1600×900 の中の位置。出る・消える＝空・3秒・声2
+const COLOR = { 赤: '#e63946', 黄: '#ffd166', 白: '#ffffff', 黒: '#111111', 紺: '#0b2545', 緑: '#2a9d8f', 青: '#2f6fd6', 橙: '#f4a261' }
+const KINDS = { 文字: 'text', 矢印: 'arrow', 丸: 'circle', 四角: 'rect', 画像: 'image' }
+function parseWhen(s, label, bad) {
+  if (!s) return null
+  let m = s.match(/^声\s*(\d+)$/); if (m) return { line: Number(m[1]) }
+  m = s.match(/^(\d+(?:\.\d+)?)\s*秒?$/); if (m) return { sec: Number(m[1]) }
+  bad(`${label}「${s}」が読めません（3秒・声2 の形）`); return null
+}
+function parseOverlays(text, where, ep, problems) {
+  const rows = text.replace(/^﻿/, '').split(/\r?\n/).filter(l => /^\s*\|/.test(l)).map(l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim()))
+  const hi = rows.findIndex(r => r.includes('種類') && r.some(c => /場面/.test(c)))
+  if (hi < 0) { if (rows.length) problems.push(`${where}：「場面」「種類」の見出しの表がありません`); return [] }
+  const head = rows[hi], col = n => head.findIndex(c => c.replace(/\s/g, '') === n)
+  const C = { sc: head.findIndex(c => /場面/.test(c)), kind: col('種類'), body: col('中身'), pos: col('位置'), size: col('大きさ'), color: col('色'), on: col('出る'), off: col('消える') }
+  const out = []
+  // 行の数え方：見出しと区切り線を除いた、表の中の何行目か
+  rows.slice(hi + 1).filter(r => !r.every(c => /^:?-+:?$/.test(c) || !c)).forEach((r, k) => {
+    const cell = i => (i >= 0 && r[i] && !/^([—\-－ー]|なし|無し)$/.test(r[i])) ? r[i] : ''
+    let ok = true; const bad = m => { problems.push(`${where} ${k + 1}行目：${m}`); ok = false }
+    const kind = KINDS[cell(C.kind)]
+    if (!kind) { bad(`種類「${cell(C.kind)}」が分かりません（${Object.keys(KINDS).join('・')}）`); return }
+    // 場面
+    const scRaw = cell(C.sc).replace(/[０-９]/g, d => String.fromCharCode(d.charCodeAt(0) - 0xFEE0))
+    let all = false, nums = []
+    if (/^(全部|全て|すべて|全場面)$/.test(scRaw) || !scRaw) all = true
+    else for (const part of scRaw.split(/[,、・\s]+/).filter(Boolean)) {
+      const m = part.match(/^(\d+)(?:\s*[-〜~ー－]\s*(\d+))?$/)
+      if (!m) { bad(`場面「${part}」が読めません`); continue }
+      for (let n = Number(m[1]); n <= Number(m[2] || m[1]); n++) nums.push(n)
+    }
+    // 位置
+    const posRaw = cell(C.pos), panel = /^パネル/.test(posRaw), pts = (posRaw.match(/-?\d+(?:\.\d+)?/g) || []).map(Number)
+    const need = kind === 'text' || kind === 'image' ? 2 : 4
+    if (pts.length < need) bad(`位置「${posRaw}」が読めません（${kind === 'arrow' ? 'x1,y1→x2,y2' : need === 4 ? 'x,y,幅,高さ' : 'x,y'}）`)
+    // 中身
+    const body = cell(C.body); let url = ''
+    if (kind === 'text' && !body) bad('文字の中身がありません')
+    if (kind === 'image') {
+      const inEp = ep && [path.join(SHOW, ep), path.join(SHOW, ep, 'パネル')].map(d => [d, files(d).includes(body)]).find(x => x[1])
+      if (inEp) url = `/files/ep/${encodeURIComponent(ep)}/${inEp[0].endsWith('パネル') ? 'パネル/' : ''}${encodeURIComponent(body)}`
+      else if (files(SOZAI).includes(body)) url = `/files/sozai/${encodeURIComponent(body)}`
+      else bad(`画像「${body}」が回のフォルダにも素材にもありません`)
+    }
+    // 色（「白・札」の札は、色の付いた札に白い字）
+    const colRaw = cell(C.color), plate = /札/.test(colRaw), cname = colRaw.replace(/[・\s]*札/, '')
+    const color = COLOR[cname] || (/^#[0-9a-f]{3,8}$/i.test(cname) ? cname : '')
+    if (cname && !color) bad(`色「${colRaw}」が分かりません（${Object.keys(COLOR).join('・')} か #ff0000）`)
+    const on = parseWhen(cell(C.on), '出る', bad), off = parseWhen(cell(C.off), '消える', bad)
+    if (!ok) return
+    out.push({ id: where + ':' + (k + 1), row: k + 1, where, all, scenes: nums, kind, body, url, panel, pts, size: Number(cell(C.size)) || 0, color, plate, on, off })
+  })
+  return out
+}
+function overlays(ep, problems) {
+  const list = []
+  for (const [dir, where] of [[SOZAI, '素材の重ね'], [path.join(SHOW, ep), '重ね']]) {
+    const f = path.join(dir, '重ね.md')
+    if (fs.existsSync(f)) list.push(...parseOverlays(fs.readFileSync(f, 'utf8'), where, ep, problems))
+  }
+  return list
+}
+
 function episode(q) {
   const ep = pickEpisode(q)
   if (!ep) return { ok: false, error: '回のフォルダ（進行表.md のあるもの）がありません：' + SHOW }
@@ -110,7 +175,7 @@ function episode(q) {
     s.panelFile = findPanel(ep, s.panel); if (s.panel && !s.panelFile) problems.push(`場面 ${s.no}：パネル「${s.panel}」が パネル\\ にありません`)
     s.voiceFile = findVoice(s.voice); if (s.voice && !s.voiceFile) problems.push(`場面 ${s.no}：声「${s.voice}」が声の工房の出来上がりにありません`)
   }
-  return { ok: true, ep, scenes, problems, sozai: sozai(), stopped: fs.existsSync(path.join(SHOW, ep, '停止.txt')) }
+  return { ok: true, ep, scenes, problems, overlays: overlays(ep, problems), sozai: sozai(), stopped: fs.existsSync(path.join(SHOW, ep, '停止.txt')) }
 }
 
 // 決まった置き場の中のファイルだけ返す
