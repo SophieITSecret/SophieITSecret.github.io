@@ -11,6 +11,7 @@
 //   置き場：TAKERU_共有\95_週刊MSニュース\
 //     素材\        … 絵（1920×1080 の透明 PNG。名前の決まりは show.html の頭）と 素材.json（枠の位置などを替えるとき）
 //     <放送日>\    … 進行表.md、パネル\、停止.txt、重ね.md（文字・矢印などを重ねる表。素材\重ね.md は毎回）
+//     音楽\ … 進行表の「音楽」の列の曲（回の 音楽\ を先に、無ければ 素材\音楽\）。同じ曲が続く場面では止めずに流す（S-50）
 //   声：TAKERU_共有\90_声\出来上がり\<依頼名>\ の 全体.mp3 と 台本.json（声の工房が作ったもの）
 //   試し：SHOW_DIR=<試しの95> SHOW_VOICE_DIR=<試しの出来上がり> SHOW_PORT=3201 node show.js
 // ============================================================
@@ -27,7 +28,7 @@ const VOICE = path.resolve(process.env.SHOW_VOICE_DIR || 'G:\\マイドライブ
 const SOZAI = path.join(SHOW, '素材')
 const PAGE = path.join(__dirname, 'show.html')
 const MIME = { '.html': 'text/html; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp3': 'audio/mpeg', '.css': 'text/css' }
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.css': 'text/css' }
 
 const stamp = () => new Date().toLocaleTimeString('ja-JP', { hour12: false })
 function send(res, code, type, body) { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body) }
@@ -54,15 +55,17 @@ function parseRundown(text) {
   const hi = rows.findIndex(r => r.includes('型') && r.some(c => /場面/.test(c)))
   if (hi < 0) return { scenes: [], problems: ['進行表に「場面」「型」の見出しの表がありません'] }
   const head = rows[hi], col = n => head.findIndex(c => c.replace(/\s/g, '') === n)
-  const C = { no: head.findIndex(c => /場面/.test(c)), type: col('型'), who: col('人'), panel: col('パネル'), voice: col('声'), cap: col('字幕'), sec: col('秒'), corner: col('コーナー') }
+  const C = { no: head.findIndex(c => /場面/.test(c)), type: col('型'), who: col('人'), panel: col('パネル'), voice: col('声'), cap: col('字幕'), sec: col('秒'), corner: col('コーナー'), music: col('音楽') }
   const scenes = [], problems = []
+  let prevMusic = ''
   for (const r of rows.slice(hi + 1)) {
     if (r.every(c => /^:?-+:?$/.test(c) || !c)) continue
     const cell = i => (i >= 0 && r[i] && !/^([—\-－ー]|なし|無し)$/.test(r[i])) ? r[i] : ''   // 「—」「なし」は空
     const tRaw = cell(C.type), type = TYPES.find(t => tRaw.startsWith(t))
     if (!type) { problems.push(`場面 ${cell(C.no)}：型「${tRaw}」が分かりません（${TYPES.join('／')}）`); continue }
     scenes.push({ no: cell(C.no), type, mini: /小窓[:：]?\s*あり/.test(tRaw), who: cell(C.who).split(/[・、,\s]+/).filter(Boolean),
-      panel: cell(C.panel), voice: cell(C.voice), caption: cell(C.cap), corner: cell(C.corner), sec: Number(cell(C.sec)) || 0 })
+      panel: cell(C.panel), voice: cell(C.voice), caption: cell(C.cap), corner: cell(C.corner), sec: Number(cell(C.sec)) || 0,
+      music: (prevMusic = /^(〃|”|"|同じ|続き)$/.test(cell(C.music)) ? prevMusic : cell(C.music)) })   // 〃 は前の場面と同じ曲（S-50）
   }
   return { scenes, problems }
 }
@@ -94,6 +97,16 @@ function findVoice(name) {
   try { script = JSON.parse(fs.readFileSync(path.join(VOICE, c[0], '台本.json'), 'utf8')) } catch {}
   return { folder: c[0], url: `/files/voice/${encodeURIComponent(c[0])}/${encodeURIComponent('全体.mp3')}`, total: script ? script.total : 0,
     lines: script ? script.items.filter(x => x.kind === 'line').map(x => ({ speaker: x.speaker, start: x.start, duration: x.duration })) : [] }
+}
+// 音楽（S-50）：回の 音楽\ を先に、無ければ 素材\音楽\。拡張子は書いても書かなくてもよい
+function findMusic(ep, name) {
+  if (!name) return null
+  const ok = f => /\.(mp3|wav|m4a|ogg)$/i.test(f) && (f === name || f.replace(/\.[^.]+$/, '') === name)
+  for (const [dir, url] of [[path.join(SHOW, ep, '音楽'), `/files/ep/${encodeURIComponent(ep)}/${encodeURIComponent('音楽')}/`], [path.join(SOZAI, '音楽'), `/files/sozai/${encodeURIComponent('音楽')}/`]]) {
+    const f = files(dir).find(ok)
+    if (f) return { name: f, url: url + encodeURIComponent(f) }
+  }
+  return null
 }
 function sozai() {
   let conf = {}
@@ -177,6 +190,7 @@ function episode(q) {
   for (const s of scenes) {
     s.panelFile = findPanel(ep, s.panel); if (s.panel && !s.panelFile) problems.push(`場面 ${s.no}：パネル「${s.panel}」が パネル\\ にありません`)
     s.voiceFile = findVoice(s.voice); if (s.voice && !s.voiceFile) problems.push(`場面 ${s.no}：声「${s.voice}」が声の工房の出来上がりにありません`)
+    s.musicFile = findMusic(ep, s.music); if (s.music && !s.musicFile) problems.push(`場面 ${s.no}：音楽「${s.music}」が 音楽\\ にも 素材\\音楽\\ にもありません`)
   }
   return { ok: true, ep, scenes, problems, overlays: overlays(ep, problems), sozai: sozai(), stopped: fs.existsSync(path.join(SHOW, ep, '停止.txt')) }
 }
