@@ -355,8 +355,7 @@
     var w = Number(c.w) || lg.naturalWidth, h = w * lg.naturalHeight / lg.naturalWidth;
     var x = c.right != null && c.left == null ? W - Number(c.right) - w : Number(c.left != null ? c.left : 50);
     var y = c.bottom != null && c.top == null ? H - Number(c.bottom) - h : Number(c.top != null ? c.top : 12);
-    // 図表全画面はパネルが上端（y=20）からあり、左上だと題に重なるので、この型だけ左右を入れ替えて右上に（牧村さんの決定 12/02）
-    if (sc && sc.type === '図表全画面' && x + w / 2 < W / 2) x = W - x - w;
+    // 全場面で同じ場所（図表全画面も入れ替えない。S-49 牧村さんの判断 12/02）
     Object.assign(lg.style, { width: w + 'px', left: x + 'px', top: y + 'px', display: 'block' });
     logoBox = { left: x, top: y, right: x + w, bottom: y + h };
   }
@@ -379,9 +378,9 @@
       cornerTimer = setTimeout(function () { c.style.opacity = '0'; cornerTimer = setTimeout(function () { c.style.display = 'none'; }, 700); }, HOLD ? 3600000 : 4000);
     } else if (!sc.corner) c.style.display = 'none';
     lastCorner = sc.corner || null;
-    // 図表全画面はパネルが上まであり、左上だと題に重なるので右上に。左上にロゴがあるときは、ロゴの右隣に
+    // 図表全画面はパネルが上まであり、左上だと題に重なるので右上に。ほかの型で左上にロゴがあるときは、ロゴの右隣に
     // （ロゴの大きさは読み込んでから分かるので、置き直しのたびに決める）
-    // 図表全画面で右上にロゴがあるときは、ロゴの左隣に
+    // 右上にロゴを置いたときは、ロゴの左隣に
     var top = logoBox && logoBox.top < 120;
     var cl = top && logoBox.left < W / 2 ? logoBox.right + 10 : 60, cr = top && logoBox.left >= W / 2 ? W - logoBox.left + 10 : 60;
     if (sc.type === '図表全画面') { c.style.left = 'auto'; c.style.right = cr + 'px'; } else { c.style.left = cl + 'px'; c.style.right = 'auto'; }
