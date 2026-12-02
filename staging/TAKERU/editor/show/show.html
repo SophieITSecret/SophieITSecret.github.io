@@ -64,7 +64,7 @@
   /* 出典（図表全画面で小窓があるとき、右下に小さく） */
   #src { position: absolute; right: 60px; bottom: 60px; display: none; padding: 6px 16px; border-radius: 6px; background: rgba(255,255,255,.9); color: #333;
          font-size: 30px; z-index: 19; }
-  /* 常に出すロゴ（S-47：素材の ロゴ.png。右下。素材.json の "ロゴ" で right・bottom・w を替えられる） */
+  /* 常に出すロゴ（S-47・S-48：素材の ロゴ.png。左上。素材.json の "ロゴ" で left・top（または right・bottom）・w を替えられる） */
   #logo { position: absolute; display: none; z-index: 30; pointer-events: none; }
   /* 小窓 */
   .mini { position: absolute; overflow: hidden; border: 5px solid #fff; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.5); background: #000; }
@@ -247,8 +247,8 @@
 
   // ---- 場面を流す ----
   var lastCorner = null, cornerTimer = null, logoBox = null;
-  // ロゴ（S-47）：素材に ロゴ.png があれば全場面の右下に。無い回では出さない
-  function placeLogo() {
+  // ロゴ（S-47・S-48）：素材に ロゴ.png があれば全場面の左上に。無い回では出さない
+  function placeLogo(sc) {
     var lg = document.getElementById('logo'); logoBox = null;
     if (!has('ロゴ.png')) { lg.style.display = 'none'; return; }
     var u = sozaiUrl('ロゴ.png');
@@ -257,13 +257,18 @@
       lg.src = u;
     }
     if (!lg.naturalWidth) return;
-    var c = Object.assign({ right: 50, bottom: 12 }, sozai.conf['ロゴ'] || {});
+    // 置き場所は左上が標準（S-48）。素材.json の "ロゴ" に left/right と top/bottom のどちらかを書けば、そちらの隅から測る
+    var c = sozai.conf['ロゴ'] || {};
     var w = Number(c.w) || lg.naturalWidth, h = w * lg.naturalHeight / lg.naturalWidth;
-    Object.assign(lg.style, { width: w + 'px', right: c.right + 'px', bottom: c.bottom + 'px', display: 'block' });
-    logoBox = { left: W - c.right - w, top: H - c.bottom - h, bottom: H - c.bottom };
+    var x = c.right != null && c.left == null ? W - Number(c.right) - w : Number(c.left != null ? c.left : 50);
+    var y = c.bottom != null && c.top == null ? H - Number(c.bottom) - h : Number(c.top != null ? c.top : 12);
+    // 図表全画面はパネルが上端（y=20）からあり、左上だと題に重なるので、この型だけ左右を入れ替えて右上に（牧村さんの決定 12/02）
+    if (sc && sc.type === '図表全画面' && x + w / 2 < W / 2) x = W - x - w;
+    Object.assign(lg.style, { width: w + 'px', left: x + 'px', top: y + 'px', display: 'block' });
+    logoBox = { left: x, top: y, right: x + w, bottom: y + h };
   }
   function setBand(sc) {
-    placeLogo();
+    placeLogo(sc);
     // 字幕：書いた場面だけ細い帯で出す（S-29）
     // デスクのある型では、デスク正面の番組名の札（y=915〜）に重ならないよう、札の上（y=820）に出す
     var hasDesk = !!layoutOf(sc.type).desk, band = document.getElementById('band');
@@ -278,11 +283,15 @@
     var c = document.getElementById('corner');
     if (sc.corner && sc.corner !== lastCorner) {
       clearTimeout(cornerTimer); c.textContent = sc.corner; c.style.opacity = '1'; c.style.display = 'block';
-      // 図表全画面はパネルが上まであり、左上だと題に重なるので右上に
-      if (sc.type === '図表全画面') { c.style.left = 'auto'; c.style.right = '60px'; } else { c.style.left = '60px'; c.style.right = 'auto'; }
       cornerTimer = setTimeout(function () { c.style.opacity = '0'; cornerTimer = setTimeout(function () { c.style.display = 'none'; }, 700); }, HOLD ? 3600000 : 4000);
     } else if (!sc.corner) c.style.display = 'none';
     lastCorner = sc.corner || null;
+    // 図表全画面はパネルが上まであり、左上だと題に重なるので右上に。左上にロゴがあるときは、ロゴの右隣に
+    // （ロゴの大きさは読み込んでから分かるので、置き直しのたびに決める）
+    // 図表全画面で右上にロゴがあるときは、ロゴの左隣に
+    var top = logoBox && logoBox.top < 120;
+    var cl = top && logoBox.left < W / 2 ? logoBox.right + 10 : 60, cr = top && logoBox.left >= W / 2 ? W - logoBox.left + 10 : 60;
+    if (sc.type === '図表全画面') { c.style.left = 'auto'; c.style.right = cr + 'px'; } else { c.style.left = cl + 'px'; c.style.right = 'auto'; }
     // 出典：図表全画面で小窓があるときは右下に（パネルの中では小窓に隠れるため）
     var src = sc.panelFile && sc.panelFile.kind === 'md' ? (parseMd(sc.panelFile.text).head['出典'] || '') : '';
     var s = document.getElementById('src'); s.textContent = sc.mini && src ? '出典：' + src : ''; s.style.display = s.textContent ? 'block' : 'none';
