@@ -31,16 +31,30 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.md': 'text/plain; charset=
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.css': 'text/css' }
 
 const stamp = () => new Date().toLocaleTimeString('ja-JP', { hour12: false })
+// 黒い窓の行を、ファイルにも書き足す（S-54 12/04：あとから T が読んで原因を追えるように）。日付の行で区切る。個人情報は出さない
+const LOGFILE = process.env.SHOW_LOG || path.join(__dirname, '組み場の記録.txt')
+let logDay = ''
+const conLog = console.log.bind(console)
+console.log = (...a) => {
+  conLog(...a)
+  try {
+    const day = new Date().toLocaleDateString('ja-JP')
+    if (day !== logDay) { logDay = day; fs.appendFileSync(LOGFILE, `\n==== ${day} ====\n`) }
+    fs.appendFileSync(LOGFILE, a.join(' ') + '\n')
+  } catch {}
+}
 function send(res, code, type, body) { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body) }
 const json = (res, obj) => send(res, 200, 'application/json; charset=utf-8', JSON.stringify(obj))
 const files = dir => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter(d => d.isFile()).map(d => d.name) } catch { return [] } }
 const dirs = dir => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name) } catch { return [] } }
 const mtime = p => { try { return fs.statSync(p).mtimeMs } catch { return 0 } }
+// 住所に保存した時刻を付ける：中身を替えると住所が替わり、ブラウザが古い音・絵を使い回さない（S-54 12/04）
+const ver = p => '?v=' + Math.floor(mtime(p))
 
 // 進行表.md・重ね.md：Google ドライブに置き直すと「進行表 (1).md」になることがある（12/03 実際にあった）。
-// 「進行表.md」と「進行表 (1).md」などのうち、一番新しく保存したものを使う
-function named(dir, base) {
-  const re = new RegExp('^' + base + '(?: \\(\\d+\\))?\\.md$')
+// 「進行表.md」と「進行表 (1).md」などのうち、一番新しく保存したものを使う。声の 全体.mp3・台本.json も同じ（S-54 12/04）
+function named(dir, base, ext = 'md') {
+  const re = new RegExp('^' + base + '(?: \\(\\d+\\))?\\.' + ext + '$')
   const c = files(dir).filter(f => re.test(f)).sort((a, b) => mtime(path.join(dir, b)) - mtime(path.join(dir, a)))
   return c.length ? path.join(dir, c[0]) : ''
 }
@@ -90,19 +104,22 @@ function findPanel(ep, name) {
   if (!c.length) return null
   c.sort((a, b) => mtime(path.join(dir, b)) - mtime(path.join(dir, a)))
   const f = c[0], ext = path.extname(f).toLowerCase()
-  return { file: f, url: `/files/ep/${encodeURIComponent(ep)}/${sub}${encodeURIComponent(f)}`, kind: ext === '.md' ? 'md' : ext === '.html' ? 'html' : 'img',
+  return { file: f, url: `/files/ep/${encodeURIComponent(ep)}/${sub}${encodeURIComponent(f)}` + ver(path.join(dir, f)), kind: ext === '.md' ? 'md' : ext === '.html' ? 'html' : 'img',
     text: ext === '.md' ? fs.readFileSync(path.join(dir, f), 'utf8') : undefined }
 }
 // 声：声の工房の出来上がりの <依頼名>（<依頼名>_2 なども）のうち、一番新しく作ったもの
+//   置き直して「全体 (1).mp3」「台本 (1).json」になっても読む（S-54 12/04：天気予報6 が声なしで流れた）
 function findVoice(name) {
   if (!name) return null
   const c = dirs(VOICE).filter(d => d === name || new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '_\\d+$').test(d))
-    .filter(d => fs.existsSync(path.join(VOICE, d, '全体.mp3')))
-    .sort((a, b) => mtime(path.join(VOICE, b, '全体.mp3')) - mtime(path.join(VOICE, a, '全体.mp3')))
+    .map(d => ({ d, mp3: named(path.join(VOICE, d), '全体', 'mp3') })).filter(x => x.mp3)
+    .sort((a, b) => mtime(b.mp3) - mtime(a.mp3))
   if (!c.length) return null
+  const { d, mp3 } = c[0], sf = named(path.join(VOICE, d), '台本', 'json')
   let script = null
-  try { script = JSON.parse(fs.readFileSync(path.join(VOICE, c[0], '台本.json'), 'utf8')) } catch {}
-  return { folder: c[0], url: `/files/voice/${encodeURIComponent(c[0])}/${encodeURIComponent('全体.mp3')}`, total: script ? script.total : 0,
+  try { script = JSON.parse(fs.readFileSync(sf, 'utf8')) } catch {}
+  return { folder: d, file: path.basename(mp3), script: sf ? path.basename(sf) : '',
+    url: `/files/voice/${encodeURIComponent(d)}/${encodeURIComponent(path.basename(mp3))}` + ver(mp3), total: script ? script.total : 0,
     lines: script ? script.items.filter(x => x.kind === 'line').map(x => ({ speaker: x.speaker, start: x.start, duration: x.duration })) : [] }
 }
 // 音楽（S-50）：回の 音楽\ を先に、無ければ 素材\音楽\。拡張子は書いても書かなくてもよい
@@ -111,7 +128,7 @@ function findMusic(ep, name) {
   const ok = f => /\.(mp3|wav|m4a|ogg)$/i.test(f) && (f === name || f.replace(/\.[^.]+$/, '') === name)
   for (const [dir, url] of [[path.join(SHOW, ep, '音楽'), `/files/ep/${encodeURIComponent(ep)}/${encodeURIComponent('音楽')}/`], [path.join(SOZAI, '音楽'), `/files/sozai/${encodeURIComponent('音楽')}/`]]) {
     const f = files(dir).find(ok)
-    if (f) return { name: f, url: url + encodeURIComponent(f) }
+    if (f) return { name: f, url: url + encodeURIComponent(f) + ver(path.join(dir, f)) }
   }
   return null
 }
@@ -164,8 +181,8 @@ function parseOverlays(text, where, ep, problems) {
     if (kind === 'text' && !body) bad('文字の中身がありません')
     if (kind === 'image') {
       const inEp = ep && [path.join(SHOW, ep), path.join(SHOW, ep, 'パネル')].map(d => [d, files(d).includes(body)]).find(x => x[1])
-      if (inEp) url = `/files/ep/${encodeURIComponent(ep)}/${inEp[0].endsWith('パネル') ? 'パネル/' : ''}${encodeURIComponent(body)}`
-      else if (files(SOZAI).includes(body)) url = `/files/sozai/${encodeURIComponent(body)}`
+      if (inEp) url = `/files/ep/${encodeURIComponent(ep)}/${inEp[0].endsWith('パネル') ? 'パネル/' : ''}${encodeURIComponent(body)}` + ver(path.join(inEp[0], body))
+      else if (files(SOZAI).includes(body)) url = `/files/sozai/${encodeURIComponent(body)}` + ver(path.join(SOZAI, body))
       else bad(`画像「${body}」が回のフォルダにも素材にもありません`)
     }
     // 色（「白・札」の札は、色の付いた札に白い字）
@@ -196,11 +213,15 @@ function episode(q) {
   const rf = named(path.join(SHOW, ep), '進行表')
   const { scenes, problems } = parseRundown(fs.readFileSync(rf, 'utf8'))
   if (path.basename(rf) !== '進行表.md') problems.push(`進行表は「${path.basename(rf)}」を読んでいます（名前を 進行表.md に戻すとよい）`)
+  const noScript = []
   for (const s of scenes) {
     s.panelFile = findPanel(ep, s.panel); if (s.panel && !s.panelFile) problems.push(`場面 ${s.no}：パネル「${s.panel}」が パネル\\ にありません`)
     s.voiceFile = findVoice(s.voice); if (s.voice && !s.voiceFile) problems.push(`場面 ${s.no}：声「${s.voice}」が声の工房の出来上がりにありません`)
+    if (s.voiceFile && s.voiceFile.file !== '全体.mp3') problems.push(`場面 ${s.no}：声は「${s.voiceFile.folder}\\${s.voiceFile.file}」を読んでいます（名前を 全体.mp3 に戻すとよい）`)
+    if (s.voiceFile && !s.voiceFile.script) noScript.push(s.no)
     s.musicFile = findMusic(ep, s.music); if (s.music && !s.musicFile) problems.push(`場面 ${s.no}：音楽「${s.music}」が 音楽\\ にも 素材\\音楽\\ にもありません`)
   }
+  if (noScript.length) problems.push(`声の 台本.json が無い場面：${noScript.join('・')}（mp3 だけを置き直したもの。せりふの区切りが分からず、口が動きません）`)
   return { ok: true, ep, scenes, problems, overlays: overlays(ep, problems), sozai: sozai(), stopped: fs.existsSync(path.join(SHOW, ep, '停止.txt')) }
 }
 
