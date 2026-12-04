@@ -514,6 +514,38 @@
   }
   function goNext() { go(ended ? ep.scenes.length : idx + 1, '次の場面へ'); }
   function goPrev() { go(ended ? ep.scenes.length - 1 : idx - 1, '前の場面へ'); }
+  // 10場面飛ばし（12/04 牧村さんの希望。Shift+→ ←・画面のボタン）
+  function skip10() { go(ended ? ep.scenes.length : idx + 10, '10場面先へ'); }
+  function back10() { go(ended ? ep.scenes.length - 10 : idx - 10, '10場面前へ'); }
+  // 場面の中を動く（12/04。J・L で10秒、画面のつまみ）。声の場面は声の秒、声の無い場面は場面の時計と残りの秒をずらす
+  function sceneDur() {
+    var sc = ep && ep.scenes[idx]; if (!sc) return 0;
+    if (sc.voiceFile) { var d = audio && audio.duration; return d && isFinite(d) ? d : (sc.voiceFile.total || 0); }
+    return sc.sec || 8;
+  }
+  function seekTo(t, why) {
+    if (!ep || ended || HOLD) return;
+    var dur = sceneDur(), now = sceneClock();
+    if (dur && t >= dur - 0.05) { go(idx + 1, (why || '場面の中を動く') + '（場面の終わりを越えたので次の場面へ）'); return; }
+    t = Math.max(0, t);
+    if (reveal && t < now) {   // 要点の1行ずつは前へしか進まないので、戻したときは数え直す
+      reveal.items.forEach(function (li, k) { if (k > 0) li.style.opacity = '0'; }); reveal.shown = 1;
+    }
+    clearTimeout(timer);
+    if (audio) {
+      timerFn = null; remain = 0;
+      try { audio.currentTime = t; } catch (e) {}
+      if (!paused && audio.paused) { var pr = audio.play(); if (pr && pr.catch) pr.catch(function () {}); }
+    } else {
+      var base = pausedAt || Date.now(); sceneT0 = base - pausedTotal - t * 1000;
+      var ms = Math.max(0, (dur - t) * 1000);
+      if (paused) { timerFn = next; remain = ms; } else arm(next, ms);
+    }
+    log('操作：' + (why || '場面の中を動く') + '（' + t.toFixed(1) + '秒へ）');
+    updateCtl();
+  }
+  function fwd10() { seekTo(sceneClock() + 10, '10秒先へ'); }
+  function rew10() { seekTo(sceneClock() - 10, '10秒戻る'); }
   function togglePause() {
     if (ended) return;
     paused = !paused;
@@ -531,31 +563,63 @@
   }
   document.addEventListener('keydown', function (e) {
     var k = e.key;
-    if (k === 'ArrowRight' || k === 'PageDown' || k === 'n' || k === 'N') { e.preventDefault(); goNext(); }
+    if (e.shiftKey && k === 'ArrowRight') { e.preventDefault(); skip10(); }
+    else if (e.shiftKey && k === 'ArrowLeft') { e.preventDefault(); back10(); }
+    else if (k === 'ArrowRight' || k === 'PageDown' || k === 'n' || k === 'N') { e.preventDefault(); goNext(); }
     else if (k === 'ArrowLeft' || k === 'PageUp' || k === 'p' || k === 'P') { e.preventDefault(); goPrev(); }
-    else if (k === ' ' || k === 'Spacebar') { e.preventDefault(); togglePause(); }
+    else if (k === 'l' || k === 'L') { e.preventDefault(); fwd10(); }
+    else if (k === 'j' || k === 'J') { e.preventDefault(); rew10(); }
+    else if (k === ' ' || k === 'Spacebar' || k === 'k' || k === 'K') { e.preventDefault(); togglePause(); }
     else if (k === 'Home') { e.preventDefault(); go(0, '頭から'); }
   });
   // 画面のボタン：ふつうのブラウザで見るときだけ（OBS の中・止めて見るときは作らない。配信に映らないように）
   var ctl = null;
   if (!window.obsstudio && !HOLD) {
-    ctl = el('div', '', document.body, { position: 'absolute', right: '24px', bottom: '24px', display: 'none', gap: '10px', alignItems: 'center', zIndex: 70,
-      background: 'rgba(0,0,0,.65)', color: '#fff', padding: '10px 14px', borderRadius: '10px', fontSize: '24px' });
-    var mk = function (t, f) { var b = el('button', '', ctl, { fontSize: '24px', padding: '6px 14px', cursor: 'pointer' }); b.textContent = t; b.addEventListener('click', function (e) { e.stopPropagation(); f(); }); return b; };
-    mk('◀ 前', goPrev); var pb = mk('⏸ 止める', togglePause); mk('次 ▶', goNext);
-    var pos = el('span', '', ctl, { marginLeft: '8px' }), hideT = null;
-    document.addEventListener('mousemove', function () { ctl.style.display = 'flex'; clearTimeout(hideT); hideT = setTimeout(function () { ctl.style.display = 'none'; }, 3000); });
-    ctl.pb = pb; ctl.pos = pos;
+    // 3段：ボタン／場面のつまみ（12/04）／場面の中の秒のつまみ（12/04）
+    ctl = el('div', '', document.body, { position: 'absolute', right: '24px', bottom: '24px', display: 'none', flexDirection: 'column', gap: '8px', zIndex: 70,
+      background: 'rgba(0,0,0,.65)', color: '#fff', padding: '10px 14px', borderRadius: '10px', fontSize: '24px', width: '900px' });
+    var row = function () { return el('div', '', ctl, { display: 'flex', gap: '10px', alignItems: 'center' }); };
+    var r1 = row(), r2 = row(), r3 = row();
+    var mk = function (t, f, p) { var b = el('button', '', p || r1, { fontSize: '24px', padding: '6px 14px', cursor: 'pointer' }); b.textContent = t; b.addEventListener('click', function (e) { e.stopPropagation(); f(); b.blur(); }); return b; };
+    mk('⏪10', back10); mk('◀ 前', goPrev); var pb = mk('⏸ 止める', togglePause); mk('次 ▶', goNext); mk('10⏩', skip10);
+    var pos = el('span', '', r1, { marginLeft: '8px' }), hideT = null;
+    var slider = function (p) { var s = el('input', '', p, { flex: '1', height: '28px', cursor: 'pointer' }); s.type = 'range'; s.addEventListener('click', function (e) { e.stopPropagation(); }); return s; };
+    var scS = slider(r2), scL = el('span', '', r2, { minWidth: '330px' });
+    scS.min = 1; scS.step = 1;
+    scS.addEventListener('input', function () { ctl.dragScene = true; var s = ep.scenes[scS.value - 1] || {}; scL.textContent = '場面 ' + scS.value + '／' + ep.scenes.length + '（' + (s.type || '') + '）'; });
+    scS.addEventListener('change', function () { ctl.dragScene = false; scS.blur(); go(Number(scS.value) - 1, 'つまみで場面へ'); });
+    mk('−10秒', rew10, r3);
+    var tS = slider(r3), tL = el('span', '', r3, { minWidth: '150px', textAlign: 'right' });
+    mk('+10秒', fwd10, r3);
+    tS.min = 0; tS.step = 0.1;
+    tS.addEventListener('input', function () { ctl.dragTime = true; tL.textContent = mmss(Number(tS.value)) + '／' + mmss(sceneDur()); });
+    tS.addEventListener('change', function () { ctl.dragTime = false; tS.blur(); seekTo(Number(tS.value), 'つまみで場面の中を動く'); });
+    document.addEventListener('mousemove', function () { ctl.style.display = 'flex'; clearTimeout(hideT); hideT = setTimeout(function () { if (!ctl.dragScene && !ctl.dragTime) ctl.style.display = 'none'; }, 3000); });
+    ctl.pb = pb; ctl.pos = pos; ctl.scS = scS; ctl.scL = scL; ctl.tS = tS; ctl.tL = tL;
+    setInterval(timeCtl, 250);
+  }
+  function mmss(s) { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
+  function timeCtl() {
+    if (!ctl || !ep || ctl.dragTime) return;
+    var d = ended ? 0 : sceneDur(), t = ended ? 0 : Math.min(sceneClock(), d || 0);
+    ctl.tS.max = d || 1; ctl.tS.value = t; ctl.tL.textContent = mmss(t) + '／' + mmss(d);
   }
   function updateCtl() {
     if (!ctl || !ep) return;
     ctl.pb.textContent = paused ? '▶ 続ける' : '⏸ 止める';
     ctl.pos.textContent = ended ? '終わり' : '場面 ' + (idx + 1) + '/' + ep.scenes.length;
+    if (!ctl.dragScene) {
+      var s = ep.scenes[idx] || {};
+      ctl.scS.max = ep.scenes.length; ctl.scS.value = ended ? ep.scenes.length : idx + 1;
+      ctl.scL.textContent = ended ? '終わり' : '場面 ' + (idx + 1) + '／' + ep.scenes.length + '（' + (s.type || '') + '）';
+    }
+    timeCtl();
   }
   // 試し用：?auto=next@3,prev@9,pause@11,resume@13（秒）で操作を流す
   if (q.get('auto')) q.get('auto').split(',').forEach(function (s) {
-    var m = s.match(/^(next|prev|pause|resume|home)@([\d.]+)$/); if (!m) return;
-    setTimeout(function () { ({ next: goNext, prev: goPrev, pause: function () { if (!paused) togglePause(); }, resume: function () { if (paused) togglePause(); }, home: function () { go(0, '頭から'); } })[m[1]](); }, Number(m[2]) * 1000);
+    var m = s.match(/^(next|prev|pause|resume|home|skip10|back10|fwd10|rew10)@([\d.]+)$/); if (!m) return;
+    setTimeout(function () { ({ next: goNext, prev: goPrev, pause: function () { if (!paused) togglePause(); }, resume: function () { if (paused) togglePause(); }, home: function () { go(0, '頭から'); },
+      skip10: skip10, back10: back10, fwd10: fwd10, rew10: rew10 })[m[1]](); }, Number(m[2]) * 1000);
   });
   function preload(i) {
     var sc = ep.scenes[i]; if (!sc) return;

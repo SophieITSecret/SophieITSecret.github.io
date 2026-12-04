@@ -226,12 +226,23 @@ function episode(q) {
 }
 
 // 決まった置き場の中のファイルだけ返す
-function serveFile(res, parts) {
+// 途中から読む（Range）にも応える：これが無いと、ブラウザは声の途中へ飛べず頭に戻る（12/04 J・L・秒のつまみ）
+function serveFile(req, res, parts) {
   const root = { ep: SHOW, sozai: SOZAI, voice: VOICE }[parts[0]]
   if (!root) return send(res, 404, 'text/plain; charset=utf-8', 'ありません')
   const p = path.resolve(root, ...parts.slice(1))
   if (!p.startsWith(root + path.sep) || !fs.existsSync(p) || !fs.statSync(p).isFile()) return send(res, 404, 'text/plain; charset=utf-8', 'ありません')
-  send(res, 200, MIME[path.extname(p).toLowerCase()] || 'application/octet-stream', fs.readFileSync(p))
+  const type = MIME[path.extname(p).toLowerCase()] || 'application/octet-stream', buf = fs.readFileSync(p)
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '')
+  if (!m || (m[1] === '' && m[2] === '')) {
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', 'Content-Length': buf.length })
+    return res.end(buf)
+  }
+  let a = m[1] === '' ? buf.length - Number(m[2]) : Number(m[1]), z = m[1] === '' || m[2] === '' ? buf.length - 1 : Math.min(Number(m[2]), buf.length - 1)
+  a = Math.max(0, a)
+  if (a > z || a >= buf.length) { res.writeHead(416, { 'Content-Range': 'bytes */' + buf.length }); return res.end() }
+  res.writeHead(206, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', 'Content-Range': 'bytes ' + a + '-' + z + '/' + buf.length, 'Content-Length': z - a + 1 })
+  res.end(buf.subarray(a, z + 1))
 }
 
 let lastProblems = ''
@@ -247,7 +258,7 @@ const server = http.createServer((req, res) => {
       return json(res, e)
     }
     if (u.pathname === '/api/state') { const ep = pickEpisode(u.searchParams.get('ep')); return json(res, { stopped: !!ep && fs.existsSync(path.join(SHOW, ep, '停止.txt')) }) }
-    if (u.pathname.startsWith('/files/')) return serveFile(res, u.pathname.slice(7).split('/').map(decodeURIComponent))
+    if (u.pathname.startsWith('/files/')) return serveFile(req, res, u.pathname.slice(7).split('/').map(decodeURIComponent))
     if (u.pathname === '/log') { console.log(stamp(), (u.searchParams.get('m') || '').slice(0, 200)); return send(res, 204, 'text/plain', '') }
     send(res, 404, 'text/plain; charset=utf-8', 'ありません')
   } catch (e) { console.log(stamp(), 'エラー：', e.message); send(res, 500, 'text/plain; charset=utf-8', 'エラー') }
