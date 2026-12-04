@@ -5,7 +5,9 @@
 //   図は magazine_image（同じ名前で差し替え）。名前は半角英数字と . - _（会員システムの決まり）。
 //   資料：D:\ms-common\TAKERUマガジン\26（依頼）・27（Cowork君の返事）・28（会員システムの返事）
 // ============================================================
-const MAG_CM_NOTE = 'この解説は、TAKERUが各紙の報道をもとにまとめました。';
+// 図の置き場所（2026-12-04、依頼34・R-20261204-C-01）：図ごとに section＝trivia（ご存知ですか？の本文の後）か commentary（解説）。
+//   号ページ・メールの分け方は会員システム（magazine_figs）が受け持つ。保存するのはマガジンGAS v38〜（それより前は残らない）
+const MAG_CM_NOTE ='この解説は、TAKERUが各紙の報道をもとにまとめました。';
 let magCm = null;   // { issue, show, title, text, note, images, updated }
 
 async function magCmMount(issue) {
@@ -29,12 +31,15 @@ function magCmRender() {
       <a href="/api/magazine/image?issue=${encodeURIComponent(c.issue)}&name=${encodeURIComponent(x.name)}" target="_blank" title="押すと原寸で開きます">
         <img src="/api/magazine/image?issue=${encodeURIComponent(c.issue)}&name=${encodeURIComponent(x.name)}" alt=""></a>
       <div class="mag-cm-imgf">
-        <div><b>${magEsc(x.name)}</b> <span class="mag-dim">${x.width && x.height ? x.width + '×' + x.height : ''}</span></div>
+        <div><b>${magEsc(x.name)}</b> <span class="mag-dim">${x.width && x.height ? x.width + '×' + x.height : ''}</span>
+          <span class="mag-badge">${x.section === 'trivia' ? '💡 ご存知ですか？の欄' : '🔎 解説の欄'}</span></div>
+        <label>置き場所 <select id="magCmSec_${i}"><option value="commentary" ${x.section === 'trivia' ? '' : 'selected'}>🔎 解説の欄</option>
+          <option value="trivia" ${x.section === 'trivia' ? 'selected' : ''}>💡 ご存知ですか？の欄（本文の後）</option></select></label>
         <label>説明（caption）<input id="magCmCap_${i}" value="${magEsc(x.caption || '')}"></label>
         <label>写真などのクレジット（credit。撮影者・ライセンス・元の住所。複数行可。号ページに必ず出ます）
           <textarea id="magCmCred_${i}" rows="4">${magEsc(x.credit || '')}</textarea></label>
         <div class="mag-btns">
-          <button class="dash-refresh" onclick="magCmImgMeta(${i})">💾 説明とクレジットを保存</button>
+          <button class="dash-refresh" onclick="magCmImgMeta(${i})">💾 置き場所・説明・クレジットを保存</button>
           <button class="dash-refresh" onclick="magCmPickFile('${magEsc(x.name)}')">🖼 図を差し替える</button>
           <button class="dash-refresh" onclick="magCmImgRemove(${i})">外す</button></div>
       </div></div>`).join('');
@@ -56,7 +61,8 @@ function magCmRender() {
       <div class="mag-field"><div class="lbl">図 <span class="hint">（PNG・JPEG、1枚2MBまで。メールには付かず、「関連図表があります。ホームページでご覧ください。」と案内します）</span></div>
         ${imgs || '<div class="mag-dim">図はありません</div>'}
         <div class="mag-btns"><button class="dash-refresh" onclick="magCmPickFile('')">＋ 図を足す（ファイルから）</button>
-          <button class="dash-refresh" onclick="magCmFromX()">＋ Xで使った図から</button></div>
+          <button class="dash-refresh" onclick="magCmFromX()">＋ Xで使った図から</button>
+          <button class="dash-refresh" onclick="magCmFromDrive()">＋ Googleドライブの図から（提出箱など）</button></div>
         <div id="magCmX"></div></div>
       <div id="magCmMsg"></div>
     </details>`;
@@ -125,11 +131,14 @@ async function magCmImgMeta(i) {
     const r = await fetch(`/api/magazine/image?issue=${encodeURIComponent(magCm.issue)}&name=${encodeURIComponent(x.name)}`);
     if (!r.ok) throw new Error('いまの図を読めませんでした');
     const blob = await r.blob();
+    const sec = document.getElementById('magCmSec_' + i).value;
     const j = await magCmPost({ mode: 'magazine_image', name: x.name, mime: x.mime || blob.type, base64: await magCmB64(blob),
-      caption: document.getElementById('magCmCap_' + i).value.trim(), credit: document.getElementById('magCmCred_' + i).value.replace(/\s+$/, '') });
+      caption: document.getElementById('magCmCap_' + i).value.trim(), credit: document.getElementById('magCmCred_' + i).value.replace(/\s+$/, ''), section: sec });
     if (!j.ok) throw new Error(j.error || '');
     await magCmMount(magCm.issue);
-    magCmSay('説明とクレジットを保存しました。', true);
+    const now = (magCm.images.find(y => y.name === x.name) || {}).section || 'commentary';
+    if (now !== sec) return magCmSay('説明とクレジットは保存しましたが、置き場所が残りませんでした。マガジンGASが v38（置き場所の保存）になるまでは、図はすべて解説の欄に出ます。', false);
+    magCmSay('置き場所・説明・クレジットを保存しました。', true);
   } catch (e) { magCmSay('保存できませんでした：' + e.message, false); }
 }
 async function magCmImgRemove(i) {
@@ -167,4 +176,23 @@ async function magCmAddX(fid, xid, i) {
   if (!j.ok) return magCmSay('写せませんでした：' + (j.error || ''), false);
   await magCmMount(magCm.issue);
   magCmSay('図を足しました。説明とクレジットを入れて「保存」してください。', true);
+}
+
+// Googleドライブの図から（提出箱などに置いた図。マガジンGASは同じアカウントなので、ファイルIDで写せる。2026-12-04 R-20261204-C-01）
+async function magCmFromDrive() {
+  const raw = (prompt('図のGoogleドライブの住所か、ファイルID（https://drive.google.com/file/d/〜/view の 〜 の部分）') || '').trim();
+  if (!raw) return;
+  const m = raw.match(/\/d\/([A-Za-z0-9_-]{20,})/) || raw.match(/[?&]id=([A-Za-z0-9_-]{20,})/) || raw.match(/^([A-Za-z0-9_-]{20,})$/);
+  if (!m) return magCmSay('ファイルIDが読み取れませんでした', false);
+  const nm = (prompt('図の名前（半角英数字と . - _ だけ。拡張子は元の図に合わせて .png か .jpg）', 'fig' + (magCm.images.length + 1) + '.png') || '').trim();
+  if (!nm) return;
+  if (!/^[A-Za-z0-9._-]{1,80}$/.test(nm)) return magCmSay('名前は半角英数字と . - _ だけにしてください', false);
+  const sec = confirm('「ご存知ですか？」の欄に置きますか？\n（OK＝ご存知ですか？の欄、キャンセル＝解説の欄）') ? 'trivia' : 'commentary';
+  magCmSay('ドライブの図を写しています…', true);
+  const j = await magCmPost({ mode: 'magazine_image', name: nm, from_file_id: m[1], caption: '', credit: '', section: sec });
+  if (!j.ok) return magCmSay('写せませんでした：' + (j.error || ''), false);
+  await magCmMount(magCm.issue);
+  const got = (magCm.images.find(y => y.name === nm) || {}).section || 'commentary';
+  magCmSay(got === sec ? '図を足しました。説明とクレジットを入れて「保存」してください。'
+    : '図を足しましたが、置き場所が残りませんでした（マガジンGASが v38 になるまでは、解説の欄に出ます）。', got === sec);
 }

@@ -325,6 +325,11 @@ function postMagazineSave(req, res) {
         if (b.remove) body.remove = true;
         else {
           for (const k of ['caption', 'credit']) body[k] = String(b[k] || '');
+          // 置き場所（依頼34・R-20261204-C-01）：trivia＝ご存知ですか？の欄、commentary＝解説欄。受け取って保存するのはマガジンGAS v38〜
+          if (b.section !== undefined && b.section !== '') {
+            if (!['trivia', 'commentary'].includes(b.section)) return sendJSON(res, 400, { ok: false, error: '置き場所は trivia（ご存知ですか？）か commentary（解説）です' });
+            body.section = b.section;
+          }
           if (b.from_file_id) body.from_file_id = String(b.from_file_id);
           else {
             if (!/^image\/(png|jpeg)$/.test(b.mime || '')) return sendJSON(res, 400, { ok: false, error: 'PNG か JPEG にしてください' });
