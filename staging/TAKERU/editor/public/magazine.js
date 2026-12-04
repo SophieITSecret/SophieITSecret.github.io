@@ -451,17 +451,34 @@ function magBuildMail(m, v, note) {
   // 並び：ご存知ですか → 先週の世界の動き → マーケット動向 → 今週以降の主要日程 → お知らせ（section_order）
   // 図は commentary_images に入り、section で置く欄が決まる（GAS v38〜。11/9 会員システムの書き出しと同じ分け方）。
   //   "trivia" ＝ご存知ですかの欄。それ以外（"commentary"・無し・知らない値）＝解説欄。
-  //   メールには図を付けず、図のある欄の後にだけ号ページへの案内を出す（案A 10/30）
-  const page = `https://ms-forum.com/mailmag/${m.is_test ? 'test-' : ''}${String(m.issue_date).replace(/-/g, '')}.html`;
-  const figNote = '関連図表があります。ホームページでご覧ください。\n' + page;
+  //   メールには図を付けず、図のある欄の後にだけ案内を出す（案A 10/30）。
+  //   案内は図ごとのページ（図表ギャラリー zu/日付-番号.html）へ（R-20261204-C-04、12/4 牧村さん）。
+  //   番号は会員システム magazine_zu_issue() と同じ：ご存知ですか（本文があるとき）→ 解説（出すとき）→ マーケットの通し番号。
+  //   題は caption の最初の行から頭の「図N　」を除いたもの（空なら「図N」だけ）。試験号はギャラリーが無いので号ページへの案内のまま。
+  const day = String(m.issue_date).replace(/-/g, '');
+  const page = `https://ms-forum.com/mailmag/${m.is_test ? 'test-' : ''}${day}.html`;
   const imgs = m.commentary_images || [];
   const triviaImgs = imgs.filter(f => f && f.section === 'trivia');
   const commentaryImgs = imgs.filter(f => !(f && f.section === 'trivia'));
-  sec('💡 ご存知ですか？', v.trivia, triviaImgs.length ? figNote : '');
+  const commentaryOn = !!(m.commentary_show && String(m.commentary_text || '').trim());
+  let figNo = 0;
+  const figNote = list => {
+    if (!list.length) return '';
+    if (m.is_test) return '関連図表があります。ホームページでご覧ください。\n' + page;
+    const rows = ['関連図表（押すと図が開きます）：'];
+    for (const f of list) {
+      const n = ++figNo;
+      const t = String((f && f.caption) || '').split('\n').map(s => s.trim()).find(Boolean) || '';
+      const title = t.replace(/^図\s*[0-9０-９]+[\s　:：．.、]*/, '').trim();
+      rows.push(title ? `図${n}　${title}` : `図${n}`, `https://ms-forum.com/mailmag/zu/${day}-${n}.html`);
+    }
+    return rows.join('\n');
+  };
+  sec('💡 ご存知ですか？', v.trivia, String(v.trivia || '').trim() ? figNote(triviaImgs) : '');
   sec(`🌐 先週の世界の動き${m.period ? '（' + magPeriodJa(m.period) + '）' : ''}`, v.summary);
   // 解説（ときどき付く欄。GAS v37〜。出す印があり本文があるときだけ）
-  if (m.commentary_show && String(m.commentary_text || '').trim()) {
-    const add = [commentaryImgs.length ? figNote : '', m.commentary_note || ''].filter(Boolean).join('\n\n');
+  if (commentaryOn) {
+    const add = [figNote(commentaryImgs), m.commentary_note || ''].filter(Boolean).join('\n\n');
     sec(`🔎 解説：${m.commentary_title || ''}`, m.commentary_text, add);
   }
   // 市況の下に、TAKERUのマーケット画面へのリンク（10/8 牧村さん。URLは単独の行）
