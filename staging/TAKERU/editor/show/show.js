@@ -76,7 +76,7 @@ function parseRundown(text) {
   const hi = rows.findIndex(r => r.includes('型') && r.some(c => /場面/.test(c)))
   if (hi < 0) return { scenes: [], problems: ['進行表に「場面」「型」の見出しの表がありません'] }
   const head = rows[hi], col = n => head.findIndex(c => c.replace(/\s/g, '') === n)
-  const C = { no: head.findIndex(c => /場面/.test(c)), type: col('型'), who: col('人'), panel: col('パネル'), voice: col('声'), cap: col('字幕'), sec: col('秒'), corner: col('コーナー'), music: col('音楽') }
+  const C = { no: head.findIndex(c => /場面/.test(c)), type: col('型'), who: col('人'), panel: col('パネル'), voice: col('声'), cap: col('字幕'), sec: col('秒'), corner: col('コーナー'), music: col('音楽'), logo: col('ロゴ') }
   const scenes = [], problems = []
   let prevMusic = ''
   for (const r of rows.slice(hi + 1)) {
@@ -86,7 +86,8 @@ function parseRundown(text) {
     if (!type) { problems.push(`場面 ${cell(C.no)}：型「${tRaw}」が分かりません（${TYPES.join('／')}）`); continue }
     scenes.push({ no: cell(C.no), type, mini: /小窓[:：]?\s*あり/.test(tRaw), who: cell(C.who).split(/[・、,\s]+/).filter(Boolean),
       panel: cell(C.panel), voice: cell(C.voice), caption: cell(C.cap), corner: cell(C.corner), sec: Number(cell(C.sec)) || 0,
-      music: (prevMusic = /^(〃|”|"|同じ|続き)$/.test(cell(C.music)) ? prevMusic : cell(C.music)) })   // 〃 は前の場面と同じ曲（S-50）
+      music: (prevMusic = /^(〃|”|"|同じ|続き)$/.test(cell(C.music)) ? prevMusic : cell(C.music)),   // 〃 は前の場面と同じ曲（S-50）
+      noLogo: C.logo >= 0 && /^(消す|消|なし|無し|[—\-－ー×✕xX])$/.test(r[C.logo] || '') })   // ロゴの列に「消す」の場面だけロゴを出さない（S-60。「—」「なし」もここでは消す）
   }
   return { scenes, problems }
 }

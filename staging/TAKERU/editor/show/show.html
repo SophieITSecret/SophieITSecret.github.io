@@ -410,6 +410,10 @@
   function placeLogo(sc) {
     var lg = document.getElementById('logo'); logoBox = null;
     if (!has('ロゴ.png')) { lg.style.display = 'none'; return; }
+    if (sc && sc.noLogo) {   // 進行表のロゴの列に「消す」と書いた場面（S-60）
+      if (lg.style.display !== 'none') log('ロゴ：この場面は消す');
+      lg.style.display = 'none'; return;
+    }
     var u = sozaiUrl('ロゴ.png');
     if (lg.getAttribute('src') !== u) {
       lg.onload = function () { if (ep && ep.scenes[idx] && !ended) setBand(ep.scenes[idx]); };   // 大きさが分かってから置き直す
