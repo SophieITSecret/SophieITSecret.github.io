@@ -78,6 +78,17 @@
   .mini > .scene { transform-origin: 0 0; }
   /* 札・終わり・クリック */
   .card { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: #0b2545; color: #fff; font-size: 64px; font-weight: 800; z-index: 50; }
+  /* 待ち画面（12/06）：本番の回だけ、始まりの前に。背景は 待ち画面.png（回のフォルダ→素材）か、素材の 背景.png を暗くしたもの */
+  #wait { position: absolute; inset: 0; display: none; z-index: 52; background: #0b2545 center / cover no-repeat; color: #fff; text-align: center; }
+  #wait .w-dim { position: absolute; inset: 0; background: rgba(8,22,44,.72); }
+  #wait .w-in { position: absolute; left: 0; right: 0; top: 230px; }
+  #wait .w-name { font-size: 96px; font-weight: 900; letter-spacing: .04em; text-shadow: 0 4px 14px rgba(0,0,0,.6); }
+  #wait .w-name small { display: block; font-size: 52px; color: #f3d27a; letter-spacing: .3em; margin-bottom: 18px; }
+  #wait .w-soon { margin-top: 70px; font-size: 64px; font-weight: 800; }
+  #wait .w-at { margin-top: 20px; font-size: 52px; color: #f3d27a; }
+  #wait .w-count { margin-top: 40px; font-size: 120px; font-weight: 900; font-variant-numeric: tabular-nums; }
+  #wait .w-note { position: absolute; left: 30px; bottom: 24px; font-size: 26px; color: #ffb4a2; text-align: left; }
+  #wait.w-img .w-dim, #wait.w-img .w-name, #wait.w-img .w-soon { display: none; }
   #tap { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.5); color: #fff; font-size: 48px; z-index: 60; cursor: pointer; }
 </style>
 </head>
@@ -90,6 +101,7 @@
 <div id="ovl"></div>
 <div class="card" id="stop">しばらくお待ちください</div>
 <div class="card" id="end">ご覧いただき、ありがとうございました</div>
+<div id="wait"><div class="w-dim"></div><div class="w-in"><div class="w-name"><small>軍事と戦略</small>週刊MSニュース</div><div class="w-soon">まもなく始まります</div><div class="w-at" id="wAt"></div><div class="w-count" id="wCount"></div></div><div class="w-note" id="wNote"></div></div>
 <div id="tap">クリックすると始まります（OBS では出ません）</div>
 <script>
 (function () {
@@ -504,9 +516,10 @@
     ended = true; stage.innerHTML = ''; ovlItems.forEach(function (it) { it.el.remove(); }); ovlItems = [];
     ['band', 'corner', 'src', 'logo', 'ovl'].forEach(function (k) { document.getElementById(k).style.display = 'none'; });
     document.getElementById('end').style.display = 'flex'; log('番組の終わり'); updateCtl();
+    if (liveNow()) { log('本番：' + LIVE.after + '秒後に配信を止めます'); setTimeout(function () { obsStop('番組の終わりから' + LIVE.after + '秒'); }, LIVE.after * 1000); }
   }
   function go(to, why) {
-    if (!ep || !ep.scenes.length) return;
+    if (!ep || !ep.scenes.length || waiting) return;   // 待ち画面の間は動かさない
     load(function () {
       var n = ep.scenes.length;
       if (to >= n) { log('操作：' + why + '（番組の終わりへ）'); finish(); return; }
@@ -650,14 +663,101 @@
       if (j.stopped === stopped) return; stopped = j.stopped;
       document.getElementById('stop').style.display = stopped ? 'flex' : 'none';
       if (stopped) { clearTimeout(timer); if (audio) audio.pause(); if (mus) mus.pause(); log('停止：札を出し、音を止めました'); }
-      else if (!ended && !HOLD) { log('再開'); playMus(); if (audio) audio.play(); else show(idx); }
+      else if (!ended && !HOLD && !waiting) { log('再開'); playMus(); if (audio) audio.play(); else show(idx); }
     }).catch(function () {});
   }, 3000);
   document.getElementById('tap').addEventListener('click', function () { document.getElementById('tap').style.display = 'none'; if (actx) actx.resume(); show(idx); });
 
+  // ---- 本番（12/06 牧村さんの決定）：待ち画面と、OBS の配信の自動の開始・停止 ----
+  //   進行表の「本番：08:00」（show.js の parseLive）。試しは ?live=HH:MM（その時刻を本番として扱う）・?wait=分。
+  //   配信を動かすのは、OBS の中（window.obsstudio）で、本番の回の、その時刻のときだけ。ふつうのブラウザでは記録に書くだけ
+  var LIVE = null, waiting = false, waitAud = null;
+  function hm(t) { var d = new Date(t); return d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function hms(t) { var d = new Date(t); return hm(t) + ':' + ('0' + d.getSeconds()).slice(-2); }
+  function liveConf() {
+    var L = ep.live ? Object.assign({}, ep.live) : null, qv = q.get('live'), m = qv && qv.match(/^(\d{1,2}):(\d{2})$/);
+    if (m) {
+      var d = new Date(); d.setHours(Number(m[1]), Number(m[2]), 0, 0);
+      L = Object.assign({ waitMin: 5, after: 20, waitMusicFile: ep.scenes[0] && ep.scenes[0].musicFile }, L || {}, { at: d.getTime(), test: true });
+    }
+    if (L && q.get('wait')) L.waitMin = numOr(q.get('wait'), L.waitMin);
+    if (L) { L.from = L.at - L.waitMin * 60000; L.stopAt = L.at + ((ep.length || 0) + 300) * 1000; L.timerMin = Math.ceil(L.waitMin + (ep.length || 0) / 60 + 5); }
+    return L;
+  }
+  // 本番の時間の中か（始まり〜止め忘れの備えの時刻＋1時間）。この間だけ配信を止める
+  function liveNow() { var n = Date.now(); return !!(LIVE && !HOLD && n >= LIVE.at && n < LIVE.stopAt + 3600000); }
+  function obsLevel(cb) {
+    if (!window.obsstudio || !window.obsstudio.getControlLevel) return cb(-1);
+    try { window.obsstudio.getControlLevel(function (lv) { cb(Number(lv)); }); } catch (e) { cb(-1); }
+  }
+  function obsStatus(cb) {
+    try { window.obsstudio.getStatus(function (st) { cb(st || {}); }); } catch (e) { cb(null); }
+  }
+  function obsStart() {
+    if (!window.obsstudio) { log('本番：（ふつうのブラウザなので、配信は始めません。OBS の中なら、ここで配信を始めます）'); return; }
+    obsLevel(function (lv) {
+      if (lv < 5) { log('本番：⚠ OBS の部品の権限が足りません（' + lv + '）。配信を手で始めてください（部品の「ページの権限」を「OBS へのフルアクセス」に）'); return; }
+      obsStatus(function (st) {
+        if (st && st.streaming) { log('本番：OBS はもう配信中です（そのまま）'); return; }
+        try { window.obsstudio.startStreaming(); log('本番：OBS の配信を始めました（' + hms(Date.now()) + '）'); } catch (e) { log('本番：⚠ 配信を始められません：' + e.message); return; }
+        setTimeout(function () { obsStatus(function (s2) { log(s2 && s2.streaming ? '本番：配信中を確かめました' : '本番：⚠ 配信が始まっていません。OBS で手で始めてください'); }); }, 10000);
+      });
+    });
+  }
+  function obsStop(why) {
+    if (!liveNow() || LIVE.stopped) return;
+    if (!window.obsstudio) { log('本番：（ふつうのブラウザなので、配信は止めません。OBS の中なら、ここで止めます：' + why + '）'); LIVE.stopped = true; return; }
+    obsLevel(function (lv) {
+      if (lv < 5) { log('本番：⚠ OBS の部品の権限が足りません。配信を手で止めてください（' + why + '）'); return; }
+      obsStatus(function (st) {
+        if (st && !st.streaming) { log('本番：OBS の配信はもう止まっています'); LIVE.stopped = true; return; }
+        try { window.obsstudio.stopStreaming(); LIVE.stopped = true; log('本番：OBS の配信を止めました（' + why + '・' + hms(Date.now()) + '）'); } catch (e) { log('本番：⚠ 配信を止められません：' + e.message); }
+      });
+    });
+  }
+  function liveWait() {
+    LIVE = liveConf(); if (!LIVE || HOLD) return false;
+    var now = Date.now();
+    log('本番：' + hm(LIVE.at) + ' に始まります' + (LIVE.test ? '（試し ?live）' : '') + '。待ち画面 ' + LIVE.waitMin + '分（' + hm(LIVE.from) + ' に配信を始める）。回の長さ ' + mmss(ep.length) +
+        '。止め忘れの備え：' + hm(LIVE.stopAt) + '。OBS の出力タイマーは ' + LIVE.timerMin + '分');
+    // 止め忘れの備え（回の長さ＋5分。牧村さんの指摘 12/06）
+    setTimeout(function () { obsStop('止め忘れの備え（回の長さ＋5分）'); }, Math.max(0, LIVE.stopAt - now));
+    if (now >= LIVE.at) { log('本番：始まりの時刻を過ぎて開いたので、待ち画面は出さず、配信も始めません'); return false; }
+    obsLevel(function (lv) {
+      if (window.obsstudio && lv < 5) { var t = '⚠ OBS の部品の権限が足りません：配信は手で始めてください'; log('本番：' + t + '（' + lv + '）'); document.getElementById('wNote').textContent = t; }
+    });
+    var w = document.getElementById('wait');
+    if (has('待ち画面.png')) { w.classList.add('w-img'); w.style.backgroundImage = 'url("' + sozaiUrl('待ち画面.png') + '")'; }
+    else if (has('背景.png')) w.style.backgroundImage = 'url("' + sozaiUrl('背景.png') + '")';
+    document.getElementById('wAt').textContent = hm(LIVE.at) + ' から';
+    w.style.display = 'block'; waiting = true;
+    var started = false;
+    var tick = setInterval(function () {
+      var n = Date.now(), left = Math.max(0, Math.ceil((LIVE.at - n) / 1000));
+      document.getElementById('wCount').textContent = n >= LIVE.from ? mmss(left) : '';
+      if (!started && n >= LIVE.from) {
+        started = true; document.getElementById('wNote').textContent = '';
+        log('本番：待ち画面の時刻（' + hm(LIVE.from) + '）');
+        obsStart();
+        var f = LIVE.waitMusicFile;
+        if (f) { waitAud = new Audio(f.url); waitAud.loop = true; waitAud.volume = musConf().vol; waitAud.name0 = f.name; var pr = waitAud.play(); if (pr && pr.catch) pr.catch(function (e) { log('待ち音楽を流せません：' + (e && e.name)); }); log('待ち音楽：' + f.name); }
+      }
+      if (n >= LIVE.at) {
+        clearInterval(tick); waiting = false; w.style.display = 'none';
+        // 場面1が同じ曲なら、待ち音楽をそのまま続ける
+        var m1 = ep.scenes[0] && ep.scenes[0].musicFile;
+        if (waitAud) { if (m1 && m1.name === waitAud.name0) { mus = waitAud; musName = m1.name; } else { waitAud.pause(); } waitAud = null; }
+        log('本番：始まりの時刻（' + hms(n) + '）。場面1から');
+        show(0);
+      }
+    }, 250);
+    return true;
+  }
+
   load(function () {
     if (!ep.scenes.length) { log('場面がありません'); return; }
     log('回「' + ep.ep + '」 場面 ' + ep.scenes.length + ' を流します' + (ep.problems.length ? '（気になること：' + ep.problems.join(' ／ ') + '）' : ''));
+    if (liveWait()) return;
     show(Math.min(START, ep.scenes.length) - 1);
   });
 })();

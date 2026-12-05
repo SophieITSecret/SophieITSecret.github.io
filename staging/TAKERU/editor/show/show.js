@@ -208,6 +208,25 @@ function overlays(ep, problems) {
   return list
 }
 
+// 本番の印（12/06 牧村さんの決定）：進行表の表の外に「本番：08:00」（日付でないフォルダは「本番：2026-12-12 08:00」）。
+//   任意で「待ち：5」（分）・「待ち音楽：曲名」・「終わりの後：20」（秒）。書いた回だけ、待ち画面と OBS の配信の自動の開始・停止が動く
+function parseLive(text, ep, problems) {
+  const kv = {}
+  for (const l of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    if (/^\s*\|/.test(l)) continue
+    const m = /^\s*[-*]?\s*(本番|待ち音楽|待ち|終わりの後)\s*[:：]\s*(.+?)\s*$/.exec(l)
+    if (m) kv[m[1]] = m[2].replace(/[０-９：]/g, c => c === '：' ? ':' : String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+  }
+  if (!kv['本番']) return null
+  const m = /^(?:(\d{4})-(\d{1,2})-(\d{1,2})\s+)?(\d{1,2}):(\d{2})$/.exec(kv['本番'])
+  const fd = /^(\d{4})-(\d{2})-(\d{2})/.exec(ep)
+  if (!m || (!m[1] && !fd)) { problems.push(`本番の時刻「${kv['本番']}」が読めません（「本番：08:00」、日付の名前でない回は「本番：2026-12-12 08:00」）`); return null }
+  const [y, mo, d] = m[1] ? [m[1], m[2], m[3]] : [fd[1], fd[2], fd[3]]
+  const at = new Date(Number(y), Number(mo) - 1, Number(d), Number(m[4]), Number(m[5])).getTime()
+  const num = (k, dflt) => { const v = Number(kv[k]); if (kv[k] != null && !(v >= 0)) problems.push(`「${k}：${kv[k]}」が読めません（数で書く）`); return kv[k] != null && v >= 0 ? v : dflt }
+  return { at, waitMin: num('待ち', 5), after: num('終わりの後', 20), waitMusic: kv['待ち音楽'] || '' }
+}
+
 function episode(q) {
   const ep = pickEpisode(q)
   if (!ep) return { ok: false, error: '回のフォルダ（進行表.md のあるもの）がありません：' + SHOW }
@@ -223,7 +242,16 @@ function episode(q) {
     s.musicFile = findMusic(ep, s.music); if (s.music && !s.musicFile) problems.push(`場面 ${s.no}：音楽「${s.music}」が 音楽\\ にも 素材\\音楽\\ にもありません`)
   }
   if (noScript.length) problems.push(`声の 台本.json が無い場面：${noScript.join('・')}（mp3 だけを置き直したもの。せりふの区切りが分からず、口が動きません）`)
-  return { ok: true, ep, scenes, problems, overlays: overlays(ep, problems), sozai: sozai(), stopped: fs.existsSync(path.join(SHOW, ep, '停止.txt')) }
+  // 回の長さ（秒）：声の長さ（声の無い場面は「秒」、無ければ8）＋声のあとの0.6秒。止め忘れの備えに使う（12/06）
+  const length = Math.round(scenes.reduce((t, s) => t + (s.voiceFile ? (s.voiceFile.total || 0) + 0.6 : (s.sec || 8)), 0))
+  const live = parseLive(fs.readFileSync(rf, 'utf8'), ep, problems)
+  if (live) {
+    const wm = live.waitMusic || (scenes[0] && scenes[0].music) || ''
+    live.waitMusicFile = wm ? findMusic(ep, wm) : null
+    if (live.waitMusic && !live.waitMusicFile) problems.push(`待ち音楽「${live.waitMusic}」が 音楽\ にも 素材\音楽\ にもありません`)
+    live.timerMin = Math.ceil(live.waitMin + length / 60 + 5)   // OBS の出力タイマーに入れる分数
+  }
+  return { ok: true, ep, scenes, problems, length, live, overlays: overlays(ep, problems), sozai: sozai(), stopped: fs.existsSync(path.join(SHOW, ep, '停止.txt')) }
 }
 
 // 決まった置き場の中のファイルだけ返す
