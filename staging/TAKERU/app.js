@@ -26,7 +26,7 @@ const IS_PROD = (typeof window.__IS_PROD === 'boolean') ? window.__IS_PROD : (fu
 //   画像・音声はブラウザ自身が長くキャッシュするため、差し替えても
 //   古いものが出続ける。URLが変われば確実に取り直されるので、版が上がるたび
 //   ここも一緒に上げる（bump-sw.sh と作業台の「⬆ v」ボタンが書き換える）。
-const ASSET_V = 'v143';
+const ASSET_V = 'v144';
 function av(path) { return path + '?v=' + ASSET_V; }
 
 // ==========================================
@@ -44,6 +44,29 @@ function logAccess(type, code) {
             keepalive: true                 // 画面を離れる直前でも送り切る
         }).catch(function () { /* 記録の失敗は無視する */ });
     } catch (e) { /* fetch自体が使えない環境でも落とさない */ }
+    sendGA(type, code);
+}
+
+// Google アナリティクスへも同じ出来事を送る（2026-12-07、カードごとに数える）。
+//   カード・ニュースは仮想のページ（/card/番号・/news/番号）として送り、GA4 の「ページとスクリーン」にそのまま並ぶ。
+//   アプリを開いた1回は index.html の config が数えるので、top_view は送らない。
+function sendGA(type, code) {
+    try {
+        if (typeof window.gtag !== 'function' || type === 'top_view') return;
+        const base = 'https://takeru.ms-forum.com/';
+        if (type === 'card_view' || type === 'news_view') {
+            const isCard = type === 'card_view';
+            const item = (isCard ? cardData : newsData).find(c => c.id === code);
+            const title = (isCard ? '' : 'ニュース ') + (item && item.title ? code + ' ' + item.title : String(code));
+            window.gtag('event', 'page_view', {
+                page_title: title,
+                page_location: base + (isCard ? 'card/' : 'news/') + encodeURIComponent(code),
+                page_path: '/' + (isCard ? 'card/' : 'news/') + encodeURIComponent(code)
+            });
+            return;
+        }
+        window.gtag('event', type, code ? { code: String(code) } : {});
+    } catch (e) { /* 計測の失敗で学習を止めない */ }
 }
 
 // 科目（級）の状態を判定して保持する。dev/prod共通・データ由来なので見え方が揃う。
@@ -2039,7 +2062,7 @@ const PRIVACY_HTML = `
   <p><strong>取得する情報</strong><br>会員登録ではGoogleサインインを利用し、<strong>保存・利用するのはメールアドレスのみ</strong>です。氏名・プロフィール写真は受け取っても保存・利用しません。パスワード、Gmailの内容、連絡先などを取得することはありません。</p>
   <p><strong>利用目的</strong><br>会員登録の管理と、新しい講座・検定の開始などのお知らせ（週1回程度）の送付にのみ利用します。</p>
   <p><strong>第三者への提供</strong><br>法令に基づく場合を除き、本人の同意なく第三者に提供しません。</p>
-  <p><strong>アクセスの記録</strong><br>どのページが何回開かれたかを、個人を特定しない形で記録しています（回数の集計のみ）。</p>
+  <p><strong>アクセスの記録</strong><br>どのページが何回開かれたかを、個人を特定しない形で記録しています（回数の集計のみ）。また、利用の様子（開いた画面・カードなど）を知るために Google アナリティクスを使っています。Google アナリティクスは Cookie を使って情報を集めますが、個人を特定する情報は含みません。集めた情報は <a href="https://policies.google.com/technologies/partner-sites?hl=ja" target="_blank" rel="noopener">Google の方針</a>に従って扱われます。集められたくない場合は、ブラウザの Cookie の設定で止めるか、<a href="https://tools.google.com/dlpage/gaoptout?hl=ja" target="_blank" rel="noopener">Google アナリティクス オプトアウト アドオン</a>をお使いください。</p>
   <p><strong>登録の解除・お問い合わせ</strong><br>登録の解除は、この「登録案内」の「登録を解除する」からいつでも行えます。その他のお問い合わせは <a href="https://ms-forum.com/" target="_blank" rel="noopener">ms-forum.com</a> までご連絡ください。</p>
   <p class="reg-priv-note">※ベータ版時点の内容です。正式版に向けて更新する場合があります。</p>
 </div>`;

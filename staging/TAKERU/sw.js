@@ -1,6 +1,6 @@
 // ★デプロイ(push)のたびに SW_VERSION と CACHE_NAME の番号を一緒に上げる
-const SW_VERSION = 'v143';
-const CACHE_NAME = 'takeru-v143';
+const SW_VERSION = 'v144';
+const CACHE_NAME = 'takeru-v144';
 
 const PRE_CACHE = [
     './',

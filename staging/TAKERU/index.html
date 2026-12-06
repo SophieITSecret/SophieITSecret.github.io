@@ -66,6 +66,21 @@
                 if (safari && v && +v >= 26) h.classList.add('ios-float-bar');
             } catch (e) { /* 判定できなくても、これまでどおり表示する */ }
         })();
+
+        // Google アナリティクス（GA4。2026-12-07 牧村さんの決定）。本番だけ読み込む。
+        //   受け皿は HP・会員ページと同じ（G-6GPQNMCXLJ。R-20261207-S-74）。カードごとの数は app.js の logAccess が送る。
+        //   利用者の ID（メールなど）は送らない。読み込めなくてもアプリは今までどおり動く。
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = function () { window.dataLayer.push(arguments); };
+        if (window.__IS_PROD) {
+            (function () {
+                var s = document.createElement('script');
+                s.async = true; s.src = 'https://www.googletagmanager.com/gtag/js?id=G-6GPQNMCXLJ';
+                document.head.appendChild(s);
+                window.gtag('js', new Date());
+                window.gtag('config', 'G-6GPQNMCXLJ');
+            })();
+        }
     </script>
     <!-- Googleサインイン（登録・ログイン用） -->
     <script src="https://accounts.google.com/gsi/client" async></script>
