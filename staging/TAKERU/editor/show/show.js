@@ -84,7 +84,8 @@ function parseRundown(text) {
     const cell = i => (i >= 0 && r[i] && !/^([—\-－ー]|なし|無し)$/.test(r[i])) ? r[i] : ''   // 「—」「なし」は空
     const tRaw = cell(C.type), type = TYPES.find(t => tRaw.startsWith(t))
     if (!type) { problems.push(`場面 ${cell(C.no)}：型「${tRaw}」が分かりません（${TYPES.join('／')}）`); continue }
-    scenes.push({ no: cell(C.no), type, mini: /小窓[:：]?\s*あり/.test(tRaw), who: cell(C.who).split(/[・、,\s]+/).filter(Boolean),
+    const big = type === '図表全画面' && /[（(]大[）)]/.test(tRaw)   // 図表全画面（大）：パネルを画面いっぱいに（S-62）
+    scenes.push({ no: cell(C.no), type, big, mini: !big && /小窓[:：]?\s*あり/.test(tRaw), who: cell(C.who).split(/[・、,\s]+/).filter(Boolean),
       panel: cell(C.panel), voice: cell(C.voice), caption: cell(C.cap), corner: cell(C.corner), sec: Number(cell(C.sec)) || 0,
       music: (prevMusic = /^(〃|”|"|同じ|続き)$/.test(cell(C.music)) ? prevMusic : cell(C.music)),   // 〃 は前の場面と同じ曲（S-50）
       noLogo: C.logo >= 0 && /^(消す|消|なし|無し|[—\-－ー×✕xX])$/.test(r[C.logo] || '') })   // ロゴの列に「消す」の場面だけロゴを出さない（S-60。「—」「なし」もここでは消す）
@@ -254,6 +255,46 @@ function episode(q) {
   return { ok: true, ep, scenes, problems, length, live, overlays: overlays(ep, problems), sozai: sozai(), stopped: fs.existsSync(path.join(SHOW, ep, '停止.txt')) }
 }
 
+// YouTube の章立て（12/09）：組み場の記録から、その回が最後に終わりまで流れた1回を拾い、コーナーが替わった時刻を章にする。
+//   0:00＝「本番：OBS の配信を始めました（時刻）」があればそれ（最初の章は「まもなく始まります」）、無ければ ?from=、それも無ければ場面1。
+//   YouTube の決まり（0:00 から・各10秒以上）に合わせ、10秒より短い章は次の章にまとめる
+function chapters(ep, from) {
+  const e = episode(ep)
+  if (!e.ok) return { ok: false, text: e.error }
+  const corner = {}; e.scenes.forEach((s, i) => { corner[String(s.no || i + 1)] = s.corner || '' })
+  const first = String(e.scenes[0] && (e.scenes[0].no || 1))
+  const sec = t => { const m = /^(\d{1,2}):(\d{2}):(\d{2})$/.exec(t); return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : null }
+  let text = ''; try { text = fs.readFileSync(LOGFILE, 'utf8') } catch {}
+  let day = '', run = null, best = null
+  for (const line of text.split(/\r?\n/)) {
+    const d = /^==== (.+) ====$/.exec(line); if (d) { day = d[1]; continue }
+    const m = /^(\d{1,2}:\d{2}:\d{2}) (.*)$/.exec(line); if (!m) continue
+    const t = sec(m[1]), msg = m[2]
+    let x
+    if ((x = /^回「(.+?)」 場面 \d+ を流します/.exec(msg))) { run = x[1] === e.ep ? { day, scenes: [], streamAt: run && run.day === day ? run.streamAt : null } : null; continue }
+    if (!run) continue
+    if ((x = /^本番：OBS の配信を始めました（(\d{1,2}:\d{2}:\d{2})）/.exec(msg))) { run.streamAt = sec(x[1]); continue }
+    if ((x = /^場面 (\S+?)（/.exec(msg))) { if (x[1] === first && run.scenes.length) run.scenes = []; run.scenes.push({ no: x[1], t }); continue }
+    if (msg === '番組の終わり' && run.scenes.length && run.scenes[0].no === first) { best = { day: run.day, scenes: run.scenes.slice(), streamAt: run.streamAt, end: t }; run.scenes = [] }
+  }
+  if (!best) return { ok: false, text: `回「${e.ep}」が終わりまで流れた記録が、組み場の記録にありません` }
+  const s0 = best.scenes[0].t, zero = best.streamAt != null && best.streamAt <= s0 ? best.streamAt : (from != null && from <= s0 ? from : s0)
+  let ch = []
+  if (s0 - zero >= 10) ch.push({ t: zero, name: 'まもなく始まります' })
+  let prev = null
+  for (const s of best.scenes) { const c = corner[s.no] || ''; if (c && c !== prev) { ch.push({ t: s.t, name: c }); prev = c } }
+  if (ch.length) ch[0].t = zero
+  for (let i = 0; i < ch.length; i++) {   // 10秒より短い章は次の章にまとめる（次の章を、短い章の始まりから）
+    const next = i + 1 < ch.length ? ch[i + 1].t : best.end
+    if (next - ch[i].t < 10 && i + 1 < ch.length) { ch[i + 1].t = ch[i].t; ch.splice(i, 1); i-- }
+  }
+  const fmt = v => { v = Math.max(0, v - zero); const h = Math.floor(v / 3600), mm = Math.floor(v % 3600 / 60), ss = v % 60; return (h ? h + ':' + String(mm).padStart(2, '0') : mm) + ':' + String(ss).padStart(2, '0') }
+  const clock = v => Math.floor(v / 3600) + ':' + String(Math.floor(v % 3600 / 60)).padStart(2, '0') + ':' + String(v % 60).padStart(2, '0')
+  const lines = ch.map(c => fmt(c.t) + ' ' + c.name)
+  const note = `（組み場の記録 ${best.day} ${clock(s0)}〜${clock(best.end)} の流れから。0:00 は ${best.streamAt != null && zero === best.streamAt ? '配信を始めた時刻' : from != null && zero === from ? '?from= の時刻' : '場面1の始まり'}）`
+  return { ok: true, text: lines.join('\n'), note, count: ch.length }
+}
+
 // 決まった置き場の中のファイルだけ返す
 // 途中から読む（Range）にも応える：これが無いと、ブラウザは声の途中へ飛べず頭に戻る（12/04 J・L・秒のつまみ）
 function serveFile(req, res, parts) {
@@ -288,6 +329,15 @@ const server = http.createServer((req, res) => {
     }
     if (u.pathname === '/api/state') { const ep = pickEpisode(u.searchParams.get('ep')); return json(res, { stopped: !!ep && fs.existsSync(path.join(SHOW, ep, '停止.txt')) }) }
     if (u.pathname.startsWith('/files/')) return serveFile(req, res, u.pathname.slice(7).split('/').map(decodeURIComponent))
+    if (u.pathname === '/chapters') {
+      const fq = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(u.searchParams.get('from') || '')
+      const c = chapters(u.searchParams.get('ep'), fq ? +fq[1] * 3600 + +fq[2] * 60 + +(fq[3] || 0) : null)
+      if (c.ok && u.searchParams.get('save')) {   // 本番の終わりに、組み場のページが頼む。回のフォルダに書き出す
+        const ep = pickEpisode(u.searchParams.get('ep'))
+        try { fs.writeFileSync(path.join(SHOW, ep, '章立て.txt'), c.text + '\n\n' + c.note + '\n', 'utf8'); console.log(stamp(), `章立て：${ep}\\章立て.txt に書き出しました（${c.count}章）`) } catch (er) { console.log(stamp(), '章立てを書き出せません：', er.message) }
+      }
+      return send(res, c.ok ? 200 : 404, 'text/plain; charset=utf-8', c.ok ? c.text + '\n\n' + c.note + '\n' : c.text)
+    }
     if (u.pathname === '/log') { console.log(stamp(), (u.searchParams.get('m') || '').slice(0, 200)); return send(res, 204, 'text/plain', '') }
     send(res, 404, 'text/plain; charset=utf-8', 'ありません')
   } catch (e) { console.log(stamp(), 'エラー：', e.message); send(res, 500, 'text/plain; charset=utf-8', 'エラー') }

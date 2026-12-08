@@ -36,6 +36,7 @@
   /* パネル */
   .frame { position: absolute; overflow: hidden; background: #0d2540; box-shadow: 0 0 0 6px #c9d6e3, 0 10px 30px rgba(0,0,0,.45); }
   .frame.full16 { box-shadow: 0 0 0 4px #c9d6e3; }
+  .frame.big { box-shadow: none; }
   .pbox { position: absolute; left: 0; top: 0; width: 1600px; height: 900px; transform-origin: 0 0; background: #fff; color: #102a43; overflow: hidden; }
   .pbox img { width: 1600px; height: 900px; object-fit: contain; background: #fff; }
   .pbox iframe { width: 1600px; height: 900px; border: 0; background: #fff; }
@@ -123,7 +124,8 @@
   function has(f) { return sozai.files.indexOf(f) >= 0; }
   function sozaiUrl(f) { return '/files/sozai/' + f.split('/').map(encodeURIComponent).join('/'); }
   function el(tag, cls, parent, style) { var e = document.createElement(tag); if (cls) e.className = cls; if (style) Object.assign(e.style, style); if (parent) parent.appendChild(e); return e; }
-  function layoutOf(type) { var o = (sozai.conf.types || {})[type] || {}, b = LAYOUT[type] || LAYOUT['デスク']; return Object.assign({}, b, o, { frame: Object.assign({}, b.frame, o.frame || {}) }); }
+  // sc を渡すと、図表全画面（大）の場面は枠を画面いっぱいに（S-62。パネル・重ね物のパネル座標・目盛りが同じ枠に付いてくる）
+  function layoutOf(type, sc) { var o = (sozai.conf.types || {})[type] || {}, b = LAYOUT[type] || LAYOUT['デスク']; var L = Object.assign({}, b, o, { frame: Object.assign({}, b.frame, o.frame || {}) }); if (sc && sc.big) { L.frame = { x: 0, y: 0, w: W, h: H }; L.mini = null; } return L; }
   function img(src, parent) { var i = el('img', 'full', parent); i.src = src; return i; }
 
   // ---- 仮の人物（口の大きさは 閉 0／半 1／開 2）----
@@ -149,13 +151,13 @@
 
   // ---- 場面を組む（小窓にも使う）----
   function buildScene(parent, sc, isMini) {
-    var L = layoutOf(sc.type), root = el('div', 'scene full', parent);
+    var L = layoutOf(sc.type, sc), root = el('div', 'scene full', parent);
     // 背景
     var bg = sc.corner && has('背景_' + sc.corner + '.png') ? '背景_' + sc.corner + '.png' : '背景.png';
     if (has(bg)) img(sozaiUrl(bg), root); else { var b = el('div', 'full ph-bg', root); el('div', 'ph-grid', b); }
     // パネル
     if (!isMini && (sc.panelFile || sc.type !== '図表全画面')) {
-      var f = L.frame, fr = el('div', 'frame' + (sc.type === '図表全画面' ? ' full16' : ''), root, { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.h + 'px' });
+      var f = L.frame, fr = el('div', 'frame' + (sc.big ? ' big' : sc.type === '図表全画面' ? ' full16' : ''), root, { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.h + 'px' });
       if (sc.panelFile) { var pb = el('div', 'pbox', fr, { transform: 'scale(' + (f.w / PW) + ',' + (f.h / PH) + ')' }); drawPanel(pb, sc.panelFile, sc.mini); }
       else if (!has('モニター縁.png')) fr.style.background = 'linear-gradient(#123a63,#0b2545)';
     } else if (isMini) {
@@ -265,7 +267,7 @@
   // 位置を画面の px に直す（「パネル」付きは、その場面のパネル枠に合わせて 1600×900 から換算）
   function geom(o, sc) {
     var p = o.pts.slice(), sx = 1, sy = 1, ox = 0, oy = 0;
-    if (o.panel) { var f = layoutOf(sc.type).frame; sx = f.w / PW; sy = f.h / PH; ox = f.x; oy = f.y; }
+    if (o.panel) { var f = layoutOf(sc.type, sc).frame; sx = f.w / PW; sy = f.h / PH; ox = f.x; oy = f.y; }
     var X = function (v) { return ox + v * sx; }, Y = function (v) { return oy + v * sy; };
     if (o.kind === 'arrow') return { x1: X(p[0]), y1: Y(p[1]), x2: X(p[2]), y2: Y(p[3]), s: sx };
     if (o.kind === 'circle' || o.kind === 'rect') return { x: X(p[0]), y: Y(p[1]), w: p[2] * sx, h: p[3] * sy, s: sx };
@@ -403,7 +405,7 @@
     for (x = 0; x <= W; x += 100) { svgEl('line', { x1: x, y1: 0, x2: x, y2: H, stroke: 'rgba(0,220,255,.55)', 'stroke-width': x % 500 ? 1 : 2 }, gridEl); t = svgEl('text', { x: x + 3, y: 18, fill: '#0ff', 'font-size': 16 }, gridEl); t.textContent = x; }
     for (y = 100; y <= H; y += 100) { svgEl('line', { x1: 0, y1: y, x2: W, y2: y, stroke: 'rgba(0,220,255,.55)', 'stroke-width': y % 500 ? 1 : 2 }, gridEl); t = svgEl('text', { x: 3, y: y - 3, fill: '#0ff', 'font-size': 16 }, gridEl); t.textContent = y; }
     if (!sc.panelFile) return;
-    var f = layoutOf(sc.type).frame, sx = f.w / PW, sy = f.h / PH;
+    var f = layoutOf(sc.type, sc).frame, sx = f.w / PW, sy = f.h / PH;
     for (x = 0; x <= PW; x += 100) { svgEl('line', { x1: f.x + x * sx, y1: f.y, x2: f.x + x * sx, y2: f.y + f.h, stroke: 'rgba(255,140,0,.6)', 'stroke-dasharray': '6 6' }, gridEl); if (x % 200 === 0) { t = svgEl('text', { x: f.x + x * sx + 3, y: f.y + f.h - 6, fill: '#ff8c00', 'font-size': 18, 'font-weight': 700 }, gridEl); t.textContent = 'P' + x; } }
     for (y = 0; y <= PH; y += 100) { svgEl('line', { x1: f.x, y1: f.y + y * sy, x2: f.x + f.w, y2: f.y + y * sy, stroke: 'rgba(255,140,0,.6)', 'stroke-dasharray': '6 6' }, gridEl); if (y % 200 === 0) { t = svgEl('text', { x: f.x + f.w - 70, y: f.y + y * sy - 4, fill: '#ff8c00', 'font-size': 18, 'font-weight': 700 }, gridEl); t.textContent = 'P' + y; } }
   }
@@ -455,7 +457,8 @@
     band.style.display = sc.caption ? 'flex' : 'none';
     // コーナー名：前の場面とコーナーが替わったときだけ、左上に4秒
     var c = document.getElementById('corner');
-    if (sc.corner && sc.corner !== lastCorner) {
+    if (sc.big) { clearTimeout(cornerTimer); c.style.display = 'none'; }   // 図表全画面（大）では札を出さない（S-62）
+    else if (sc.corner && sc.corner !== lastCorner) {
       clearTimeout(cornerTimer); c.textContent = sc.corner; c.style.opacity = '1'; c.style.display = 'block';
       cornerTimer = setTimeout(function () { c.style.opacity = '0'; cornerTimer = setTimeout(function () { c.style.display = 'none'; }, 700); }, HOLD ? 3600000 : 4000);
     } else if (!sc.corner) c.style.display = 'none';
@@ -516,7 +519,11 @@
     ended = true; stage.innerHTML = ''; ovlItems.forEach(function (it) { it.el.remove(); }); ovlItems = [];
     ['band', 'corner', 'src', 'logo', 'ovl'].forEach(function (k) { document.getElementById(k).style.display = 'none'; });
     document.getElementById('end').style.display = 'flex'; log('番組の終わり'); updateCtl();
-    if (liveNow()) { log('本番：' + LIVE.after + '秒後に配信を止めます'); setTimeout(function () { obsStop('番組の終わりから' + LIVE.after + '秒'); }, LIVE.after * 1000); }
+    if (liveNow()) {
+      log('本番：' + LIVE.after + '秒後に配信を止めます'); setTimeout(function () { obsStop('番組の終わりから' + LIVE.after + '秒'); }, LIVE.after * 1000);
+      // YouTube の章立てを回のフォルダに書き出す（12/09。記録が書き終わるのを少し待つ）
+      setTimeout(function () { try { fetch('/chapters?save=1&ep=' + encodeURIComponent(ep.ep)); } catch (e) {} }, 3000);
+    }
   }
   function go(to, why) {
     if (!ep || !ep.scenes.length || waiting) return;   // 待ち画面の間は動かさない
