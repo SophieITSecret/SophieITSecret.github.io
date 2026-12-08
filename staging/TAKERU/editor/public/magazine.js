@@ -448,6 +448,9 @@ function magBuildMail(m, v, note) {
     if (add) out.push('', add);
     out.push('', '');
   };
+  // 今週のヘッドライン（12/12号から。R-20261208-C-01・マガジン GAS v39 の headline）：HP版の案内と一言の後、最初の欄の前。
+  //   見出しは固定、中身は headline の各行をそのまま。空なら欄ごと出さない
+  sec('📰 今週のヘッドライン', String(m.headline || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).join('\n'));
   // 並び：ご存知ですか → 先週の世界の動き → マーケット動向 → 今週以降の主要日程 → お知らせ（section_order）
   // 図は commentary_images に入り、section で置く欄が決まる（GAS v38〜。11/9 会員システムの書き出しと同じ分け方）。
   //   "trivia" ＝ご存知ですかの欄。それ以外（"commentary"・無し・知らない値）＝解説欄。
