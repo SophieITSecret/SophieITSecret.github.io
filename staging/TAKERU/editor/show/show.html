@@ -125,7 +125,7 @@
   function sozaiUrl(f) { return '/files/sozai/' + f.split('/').map(encodeURIComponent).join('/'); }
   function el(tag, cls, parent, style) { var e = document.createElement(tag); if (cls) e.className = cls; if (style) Object.assign(e.style, style); if (parent) parent.appendChild(e); return e; }
   // sc を渡すと、図表全画面（大）の場面は枠を画面いっぱいに（S-62。パネル・重ね物のパネル座標・目盛りが同じ枠に付いてくる）
-  function layoutOf(type, sc) { var o = (sozai.conf.types || {})[type] || {}, b = LAYOUT[type] || LAYOUT['デスク']; var L = Object.assign({}, b, o, { frame: Object.assign({}, b.frame, o.frame || {}) }); if (sc && sc.big) { L.frame = { x: 0, y: 0, w: W, h: H }; L.mini = null; } return L; }
+  function layoutOf(type, sc) { var o = (sozai.conf.types || {})[type] || {}, b = LAYOUT[type] || LAYOUT['デスク']; var L = Object.assign({}, b, o, { frame: Object.assign({}, b.frame, o.frame || {}) }); if (sc && (sc.big || sc.type === '動画')) { L.frame = { x: 0, y: 0, w: W, h: H }; L.mini = null; } return L; }
   function img(src, parent) { var i = el('img', 'full', parent); i.src = src; return i; }
 
   // ---- 仮の人物（口の大きさは 閉 0／半 1／開 2）----
@@ -152,6 +152,16 @@
   // ---- 場面を組む（小窓にも使う）----
   function buildScene(parent, sc, isMini) {
     var L = layoutOf(sc.type, sc), root = el('div', 'scene full', parent);
+    // 動画（S-149 12/18）：黒い地に、パネル欄の mp4 を画面いっぱいに。背景・人物・デスクは出さない（ロゴ・帯・重ね物は上に重なる）
+    if (sc.type === '動画') {
+      root.style.background = '#000';
+      if (sc.panelFile && sc.panelFile.kind === 'video' && !isMini) {
+        var v = el('video', 'full', root, { objectFit: 'contain', background: '#000' });
+        v.preload = 'auto'; v.playsInline = true; v.src = sc.panelFile.url + (HOLD ? '#t=0.1' : '');
+        root.video = v;
+      }
+      return root;
+    }
     // 背景
     var bg = sc.corner && has('背景_' + sc.corner + '.png') ? '背景_' + sc.corner + '.png' : '背景.png';
     if (has(bg)) img(sozaiUrl(bg), root); else { var b = el('div', 'full ph-bg', root); el('div', 'ph-grid', b); }
@@ -480,7 +490,7 @@
     clearTimeout(timer); timerFn = null; remain = 0; if (audio) { audio.pause(); audio = null; }
     var sc = ep.scenes[i]; idx = i; mouths = {}; lines = []; lastSpeaker = '';
     reveal = null; sceneT0 = Date.now(); pausedAt = 0; pausedTotal = 0;   // 要点の1行ずつは場面ごとに数え直す
-    stage.innerHTML = ''; buildScene(stage, sc, false); setBand(sc); buildOverlays(sc, i); drawGrid(sc);
+    stage.innerHTML = ''; var root = buildScene(stage, sc, false); setBand(sc); buildOverlays(sc, i); drawGrid(sc);
     log('場面 ' + (sc.no || i + 1) + '（' + sc.type + (sc.mini ? '・小窓' : '') + '）' + (sc.voiceFile ? '：声 ' + sc.voiceFile.folder : ''));
     preload(i + 1);
     if (HOLD) {   // 試し：止めて見せる。話す人の口を開けておく
@@ -496,6 +506,19 @@
       if (!paused) {
         var pr = audio.play();
         if (pr && pr.catch) pr.catch(function () { if (window.obsstudio) { timer = setTimeout(function () { show(i); }, 3000); } else document.getElementById('tap').style.display = 'flex'; });
+      }
+    } else if (sc.type === '動画') {
+      // 動画を声と同じ扱いに（一時停止・J/L・つまみ・音楽を沈める仕掛けがそのまま効く。口は動かない）
+      if (!root.video) { log('動画の場面 ' + (sc.no || i + 1) + '：動画「' + (sc.panel || '') + '」がありません。次の場面へ'); arm(next, 0); }
+      else {
+        audio = root.video; connect(audio);
+        audio.addEventListener('ended', function () { arm(next, 600); });
+        audio.addEventListener('error', function () { log('動画を流せません：' + sc.panelFile.file + '。次の場面へ'); arm(next, 2000); });
+        log('動画：' + sc.panelFile.file);
+        if (!paused) {
+          var pv = audio.play();
+          if (pv && pv.catch) pv.catch(function () { if (window.obsstudio) { timer = setTimeout(function () { show(i); }, 3000); } else document.getElementById('tap').style.display = 'flex'; });
+        }
       }
     } else arm(next, (sc.sec || 8) * 1000);
     if (paused) pauseNow();
@@ -544,7 +567,7 @@
   // 場面の中を動く（12/04。J・L で10秒、画面のつまみ）。声の場面は声の秒、声の無い場面は場面の時計と残りの秒をずらす
   function sceneDur() {
     var sc = ep && ep.scenes[idx]; if (!sc) return 0;
-    if (sc.voiceFile) { var d = audio && audio.duration; return d && isFinite(d) ? d : (sc.voiceFile.total || 0); }
+    if (sc.voiceFile || (sc.type === '動画' && audio)) { var d = audio && audio.duration; return d && isFinite(d) ? d : (sc.voiceFile ? sc.voiceFile.total || 0 : sc.sec || 8); }
     return sc.sec || 8;
   }
   function seekTo(t, why) {

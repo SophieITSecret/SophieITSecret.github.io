@@ -28,7 +28,7 @@ const VOICE = path.resolve(process.env.SHOW_VOICE_DIR || 'G:\\マイドライブ
 const SOZAI = path.join(SHOW, '素材')
 const PAGE = path.join(__dirname, 'show.html')
 const MIME = { '.html': 'text/html; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.css': 'text/css' }
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.mp4': 'video/mp4', '.css': 'text/css' }
 
 const stamp = () => new Date().toLocaleTimeString('ja-JP', { hour12: false })
 // 黒い窓の行を、ファイルにも書き足す（S-54 12/04：あとから T が読んで原因を追えるように）。日付の行で区切る。個人情報は出さない
@@ -70,7 +70,7 @@ function pickEpisode(q) {
 }
 
 // 進行表.md の表を読む（見出しの名前で列を探す）
-const TYPES = ['デスク', 'ひとり', 'パネル解説', '図表全画面', '二人と要点']
+const TYPES = ['デスク', 'ひとり', 'パネル解説', '図表全画面', '二人と要点', '動画']   // 動画：パネル欄の mp4 を画面いっぱいに流す（S-149 12/18）
 function parseRundown(text) {
   const rows = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => /^\s*\|/.test(l)).map(l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim()))
   const hi = rows.findIndex(r => r.includes('型') && r.some(c => /場面/.test(c)))
@@ -98,7 +98,7 @@ function findPanel(ep, name) {
   if (!name) return null
   const base = f => f.replace(/\.[^.]+$/, '').replace(/ \(\d+\)$/, '')
   const num = (name.match(/^(\d+)[_\-]/) || [])[1]
-  const pick = d => files(d).filter(f => /\.(png|jpe?g|webp|svg|html|md)$/i.test(f) && !/^(進行表|重ね)( \(\d+\))?\.md$/.test(f))
+  const pick = d => files(d).filter(f => /\.(png|jpe?g|webp|svg|html|md|mp4)$/i.test(f) && !/^(進行表|重ね)( \(\d+\))?\.md$/.test(f))
   const find = all => { let c = all.filter(f => base(f) === name || f === name); if (!c.length && num) c = all.filter(f => (f.match(/^(\d+)[_\-]/) || [])[1] === num); return c }
   // パネル\ を先に。無ければ回のフォルダの直下も探す（ソフィーは直下に置いた 12/01）
   let dir = path.join(SHOW, ep, 'パネル'), sub = 'パネル/', c = find(pick(dir))
@@ -106,7 +106,7 @@ function findPanel(ep, name) {
   if (!c.length) return null
   c.sort((a, b) => mtime(path.join(dir, b)) - mtime(path.join(dir, a)))
   const f = c[0], ext = path.extname(f).toLowerCase()
-  return { file: f, url: `/files/ep/${encodeURIComponent(ep)}/${sub}${encodeURIComponent(f)}` + ver(path.join(dir, f)), kind: ext === '.md' ? 'md' : ext === '.html' ? 'html' : 'img',
+  return { file: f, url: `/files/ep/${encodeURIComponent(ep)}/${sub}${encodeURIComponent(f)}` + ver(path.join(dir, f)), kind: ext === '.md' ? 'md' : ext === '.html' ? 'html' : ext === '.mp4' ? 'video' : 'img',
     text: ext === '.md' ? fs.readFileSync(path.join(dir, f), 'utf8') : undefined }
 }
 // 声：声の工房の出来上がりの <依頼名>（<依頼名>_2 なども）のうち、一番新しく作ったもの
@@ -237,6 +237,9 @@ function episode(q) {
   const noScript = []
   for (const s of scenes) {
     s.panelFile = findPanel(ep, s.panel); if (s.panel && !s.panelFile) problems.push(`場面 ${s.no}：パネル「${s.panel}」が パネル\\ にありません`)
+    if (s.type === '動画' && s.panelFile && s.panelFile.kind !== 'video') { problems.push(`場面 ${s.no}：動画の場面のパネル「${s.panelFile.file}」が mp4 ではありません（飛ばします）`); s.panelFile = null }
+    else if (s.type === '動画' && !s.panelFile && !s.panel) problems.push(`場面 ${s.no}：動画の場面のパネル欄に mp4 の名前がありません（飛ばします）`)
+    if (s.type !== '動画' && s.panelFile && s.panelFile.kind === 'video') { problems.push(`場面 ${s.no}：動画「${s.panelFile.file}」は型を「動画」にしないと流れません`); s.panelFile = null }
     s.voiceFile = findVoice(s.voice); if (s.voice && !s.voiceFile) problems.push(`場面 ${s.no}：声「${s.voice}」が声の工房の出来上がりにありません`)
     if (s.voiceFile && s.voiceFile.file !== '全体.mp3') problems.push(`場面 ${s.no}：声は「${s.voiceFile.folder}\\${s.voiceFile.file}」を読んでいます（名前を 全体.mp3 に戻すとよい）`)
     if (s.voiceFile && !s.voiceFile.script) noScript.push(s.no)
@@ -302,17 +305,19 @@ function serveFile(req, res, parts) {
   if (!root) return send(res, 404, 'text/plain; charset=utf-8', 'ありません')
   const p = path.resolve(root, ...parts.slice(1))
   if (!p.startsWith(root + path.sep) || !fs.existsSync(p) || !fs.statSync(p).isFile()) return send(res, 404, 'text/plain; charset=utf-8', 'ありません')
-  const type = MIME[path.extname(p).toLowerCase()] || 'application/octet-stream', buf = fs.readFileSync(p)
+  // 動画（数十MB）も途中読みを何度も頼むので、毎回全部は読まず、頼まれた所だけ流す（S-149 12/18）
+  const type = MIME[path.extname(p).toLowerCase()] || 'application/octet-stream', size = fs.statSync(p).size
+  const pipe = (a, z) => fs.createReadStream(p, { start: a, end: z }).on('error', () => res.destroy()).pipe(res)
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '')
   if (!m || (m[1] === '' && m[2] === '')) {
-    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', 'Content-Length': buf.length })
-    return res.end(buf)
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', 'Content-Length': size })
+    return size ? pipe(0, size - 1) : res.end()
   }
-  let a = m[1] === '' ? buf.length - Number(m[2]) : Number(m[1]), z = m[1] === '' || m[2] === '' ? buf.length - 1 : Math.min(Number(m[2]), buf.length - 1)
+  let a = m[1] === '' ? size - Number(m[2]) : Number(m[1]), z = m[1] === '' || m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1)
   a = Math.max(0, a)
-  if (a > z || a >= buf.length) { res.writeHead(416, { 'Content-Range': 'bytes */' + buf.length }); return res.end() }
-  res.writeHead(206, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', 'Content-Range': 'bytes ' + a + '-' + z + '/' + buf.length, 'Content-Length': z - a + 1 })
-  res.end(buf.subarray(a, z + 1))
+  if (a > z || a >= size) { res.writeHead(416, { 'Content-Range': 'bytes */' + size }); return res.end() }
+  res.writeHead(206, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', 'Content-Range': 'bytes ' + a + '-' + z + '/' + size, 'Content-Length': z - a + 1 })
+  pipe(a, z)
 }
 
 let lastProblems = ''
