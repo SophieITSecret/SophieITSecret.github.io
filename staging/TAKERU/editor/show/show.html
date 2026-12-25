@@ -10,6 +10,8 @@
   絵（素材\。どれも 1920×1080 の透明 PNG、画面の正しい位置に描いたもの）。無いものは仮の絵で同じ位置に描く：
     背景.png（コーナーごとなら 背景_<コーナー>.png）、デスク.png、番組名.png、モニター縁.png
     人物\<名前>_<姿勢>_<口>.png … 姿勢＝座左／座右／真ん中／立つ、口＝閉／開／半（半は無くてよい）
+      <名前>_<姿勢>_まばたき.png があれば、その人は 約3秒おきに 0.1秒まばたきし、ごくわずかに呼吸で上下する（S-175 12/25）
+      口は声の音節の山で開け、山と山の間で閉じる（強い山は開、弱い山は半）。声の mp3 を読んで秒ごとに決めておく
   枠や席の位置を替えるときは 素材\素材.json の types（下の LAYOUT と同じ形）で上書きする。
   試し：?ep=<回> ?from=N（N番目の場面から） ?scene=N&hold=1（その場面で止める。話す人の口は開けて見せる）
 -->
@@ -28,6 +30,9 @@
   .ph-logo { position: absolute; left: 760px; top: 800px; width: 400px; height: 80px; border-radius: 10px; background: #f4f7fb;
              color: #16365c; font-size: 40px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 3px solid #c8a24a; }
   .ph-person { position: absolute; width: 0; height: 0; }
+  /* 呼吸（S-175）：足元を軸にごくわずか縦に伸び縮み（足元は浮かない） */
+  .breathe { animation: breathe 4s ease-in-out infinite; transform-origin: 50% 100%; }
+  @keyframes breathe { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(1.004); } }
   .ph-person .head { position: absolute; border-radius: 50%; background: #f2d3b6; border: 4px solid #3b2a20; }
   .ph-person .hair { position: absolute; border-radius: 50% 50% 40% 40%; background: #3b2a20; }
   .ph-person .body { position: absolute; border-radius: 40px 40px 0 0; }
@@ -143,8 +148,24 @@
   function realPerson(parent, name, pose) {
     var base = '人物/' + name + '_' + pose + '_';
     if (!has(base + '閉.png')) return null;
-    var c = img(sozaiUrl(base + '閉.png'), parent), o = has(base + '開.png') ? img(sozaiUrl(base + '開.png'), parent) : null, h = has(base + '半.png') ? img(sozaiUrl(base + '半.png'), parent) : null;
-    function show(lv) { c.style.visibility = lv === 0 || (!o && !h) ? 'visible' : 'hidden'; if (h) h.style.visibility = lv === 1 ? 'visible' : 'hidden'; if (o) o.style.visibility = (lv === 2 || (lv === 1 && !h)) ? 'visible' : 'hidden'; }
+    var hasBlink = has(base + 'まばたき.png'), box = hasBlink ? el('div', 'full' + (HOLD ? '' : ' breathe'), parent) : parent;
+    var c = img(sozaiUrl(base + '閉.png'), box), o = has(base + '開.png') ? img(sozaiUrl(base + '開.png'), box) : null, h = has(base + '半.png') ? img(sozaiUrl(base + '半.png'), box) : null;
+    var bl = hasBlink ? img(sozaiUrl(base + 'まばたき.png'), box) : null, cur = 0, blinking = false;
+    function show(lv) {
+      cur = lv; var b = blinking && bl;
+      c.style.visibility = !b && (lv === 0 || (!o && !h)) ? 'visible' : 'hidden';
+      if (h) h.style.visibility = !b && lv === 1 ? 'visible' : 'hidden';
+      if (o) o.style.visibility = !b && (lv === 2 || (lv === 1 && !h)) ? 'visible' : 'hidden';
+      if (bl) bl.style.visibility = b ? 'visible' : 'hidden';
+    }
+    // まばたき（S-175）：2.6〜3.6秒おきに 0.1秒。場面が替わって絵が外れたら止める。止めて見せるときはしない
+    if (bl && !HOLD) (function blink() {
+      setTimeout(function () {
+        if (!document.body.contains(box)) return;
+        blinking = true; show(cur);
+        setTimeout(function () { blinking = false; show(cur); blink(); }, 100);
+      }, 2600 + Math.random() * 1000);
+    })();
     show(0); return { set: show };
   }
   function addMouth(name, m) { (mouths[name] = mouths[name] || []).push(m); }
@@ -244,16 +265,42 @@
     for (var i = 0; i < buf.length; i++) { var v = (buf[i] - 128) / 128; s += v * v; }
     var r = Math.sqrt(s / buf.length); return r > 0.09 ? 2 : r > 0.035 ? 1 : 0;
   }
+  // 音節の山（S-175 12/25、マガジンの C-03 の決め方）：声の mp3 を読んで 10ミリ秒ごとの強さを出し、
+  // ±40ミリ秒でいちばん強い所を山とする。山の前後で「谷＋(山−谷)×0.35」より強い間だけ口を開け、
+  // 強い山（上から3割）は開、ほかは半。山と山の間は閉。試しの声で 開19％・半32％・閉49％（C-03 は 17・33・50）
+  var mouthCache = {}, dctx = null;
+  function mouthPlan(url) {
+    if (mouthCache[url]) return;
+    mouthCache[url] = 'wait';
+    try { dctx = dctx || new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100); } catch (e) { return; }
+    fetch(url).then(function (r) { return r.arrayBuffer(); }).then(function (ab) { return dctx.decodeAudioData(ab); }).then(function (ab) {
+      var x = ab.getChannelData(0), sr = ab.sampleRate, hop = Math.round(sr / 100), win = hop * 2, n = Math.floor(x.length / hop), raw = new Float32Array(n), env = new Float32Array(n);
+      for (var k = 0; k < n; k++) { var s = 0, e = Math.min(x.length, k * hop + win), c = 0; for (var j = k * hop; j < e; j++) { s += x[j] * x[j]; c++; } raw[k] = c ? Math.sqrt(s / c) : 0; }
+      for (k = 0; k < n; k++) env[k] = (raw[Math.max(0, k - 1)] + raw[k] + raw[Math.min(n - 1, k + 1)]) / 3;
+      var sorted = Array.prototype.slice.call(env).sort(function (a, b) { return a - b; }), fl = 0.12 * (sorted[Math.floor(n * 0.95)] || 0), R = 4, peaks = [];
+      for (k = 0; k < n; k++) { if (env[k] <= fl) continue; var mx = 0; for (j = Math.max(0, k - R); j <= Math.min(n - 1, k + R); j++) if (env[j] > mx) mx = env[j]; if (env[k] === mx) peaks.push(k); }
+      var hs = peaks.map(function (p) { return env[p]; }).sort(function (a, b) { return a - b; }), strong = hs.length ? hs[Math.floor(hs.length * 0.7)] : 0, st = new Uint8Array(n);
+      peaks.forEach(function (p, i) {
+        var lo = i ? peaks[i - 1] : Math.max(0, p - 40), hi = i + 1 < peaks.length ? peaks[i + 1] : Math.min(n - 1, p + 40), vl = lo, vr = p;
+        for (j = lo; j <= p; j++) if (env[j] < env[vl]) vl = j;
+        for (j = p; j <= hi; j++) if (env[j] < env[vr]) vr = j;
+        var lv = env[p] >= strong ? 2 : 1;
+        for (j = vl; j <= vr; j++) { var side = j <= p ? env[vl] : env[vr]; if (env[j] > side + (env[p] - side) * 0.35 && env[j] > fl && st[j] < lv) st[j] = lv; }
+      });
+      mouthCache[url] = st;
+    }).catch(function () { mouthCache[url] = 'ng'; });
+  }
   var holdWho = '';
   function mouthTick() {
     if (holdWho) { Object.keys(mouths).forEach(function (n) { mouths[n].forEach(function (m) { m.set(n === holdWho ? 2 : 0); }); }); return; }
     var t = audio ? audio.currentTime : 0, who = '';
     for (var i = 0; i < lines.length; i++) if (t >= lines[i].start && t < lines[i].start + lines[i].duration) { who = lines[i].speaker; break; }
-    var lv = who && audio && !audio.paused ? level() : 0;
+    var plan = audio && audio.mouthUrl ? mouthCache[audio.mouthUrl] : null;
+    var lv = who && audio && !audio.paused ? (plan instanceof Uint8Array ? (plan[Math.floor(t * 100)] || 0) : level()) : 0;
     Object.keys(mouths).forEach(function (n) { mouths[n].forEach(function (m) { m.set(n === who ? lv : 0); }); });
     if (who !== lastSpeaker) { lastSpeaker = who; if (who) log('話し手：' + who + '（' + t.toFixed(1) + '秒）'); }
   }
-  setInterval(mouthTick, 50);
+  setInterval(mouthTick, 30);
 
   // ---- 要点を1行ずつ出す（S-45）。場面の時計：声があれば声の秒、無ければ場面が始まってからの秒（一時停止の間は進まない）----
   var reveal = null, sceneT0 = 0, pausedAt = 0, pausedTotal = 0;
@@ -501,6 +548,9 @@
     setMusic(sc);   // 音楽：同じ曲なら続きから（S-50）
     if (sc.voiceFile) {
       lines = sc.voiceFile.lines; audio = new Audio(sc.voiceFile.url); connect(audio);
+      audio.mouthUrl = sc.voiceFile.url; mouthPlan(sc.voiceFile.url);
+      // 台本.json が無い声でも、一人の場面（ひとり・パネル解説、または出る人が一人）なら、その人が声の間ずっと話す
+      if (!lines.length && (sc.who || []).length && (sc.type === 'ひとり' || sc.type === 'パネル解説' || sc.who.length === 1)) lines = [{ speaker: sc.who[0], start: 0, duration: 1e9 }];
       audio.addEventListener('ended', function () { arm(next, 600); });
       audio.addEventListener('error', function () { log('声を流せません：' + sc.voiceFile.folder); arm(next, 2000); });
       if (!paused) {
@@ -671,7 +721,7 @@
   function preload(i) {
     var sc = ep.scenes[i]; if (!sc) return;
     if (sc.panelFile && sc.panelFile.kind === 'img') { var im = new Image(); im.src = sc.panelFile.url; }
-    if (sc.voiceFile) { var a = new Audio(); a.preload = 'auto'; a.src = sc.voiceFile.url; }
+    if (sc.voiceFile) { var a = new Audio(); a.preload = 'auto'; a.src = sc.voiceFile.url; mouthPlan(sc.voiceFile.url); }
     preloadMusic(sc);
   }
   function next() {
