@@ -25,6 +25,13 @@ RewriteRule ^(.*)$ https://takeru.ms-forum.com/$1 [R=301,L]
 #   これをしないと、sw.jsだけ最新でapp.jsが古い、という取り違えが起きる。
 # ------------------------------------------------------------
 <IfModule mod_headers.c>
+  # 守りの頭書き（2026-12-30 点検）。TAKERU はよそのページに埋め込まれない（iframe で使っている所は無い）
+  Header always set Strict-Transport-Security "max-age=31536000"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Content-Security-Policy "frame-ancestors 'self'"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+
   <FilesMatch "(sw\.js|manifest\.json|.*\.csv|.*\.html|.*\.js|.*\.css)$">
     Header set Cache-Control "no-cache, no-store, must-revalidate"
     Header set Pragma "no-cache"

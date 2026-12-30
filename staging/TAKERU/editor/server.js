@@ -2101,7 +2101,20 @@ function serveStatic(req, res, pathname) {
 // ============================================================
 // ルーティング
 // ============================================================
+// 作業台はこのパソコンの中だけで使う（2026-12-30 点検）。
+//   ・待ち受けは 127.0.0.1 だけ（下の listen）。
+//   ・宛先（Host）がこのパソコンの名前でない頼み、よその Web ページ（Origin）からの頼みは断る
+//     （見ているページから作業台へ命令を送り込まれる手口と、名前のすり替えを防ぐ）。
+const OK_HOSTS = ['localhost:' + PORT, '127.0.0.1:' + PORT];
+function fromHere(req) {
+  if (!OK_HOSTS.includes(String(req.headers.host || '').toLowerCase())) return false;
+  const o = req.headers.origin;
+  if (o && o !== 'null' && !OK_HOSTS.some(h => o.toLowerCase() === 'http://' + h)) return false;
+  if (o === 'null' && req.method !== 'GET') return false;
+  return true;
+}
 const server = http.createServer((req, res) => {
+  if (!fromHere(req)) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('forbidden'); return; }
   const parsed = new URL(req.url, 'http://localhost');
   const pathname = decodeURIComponent(parsed.pathname);
   const method = req.method;
@@ -2205,7 +2218,7 @@ function openAppBrowser(url) {
   }
 }
 
-server.listen(PORT, () => {
+server.listen(PORT, '127.0.0.1', () => {
   console.log('==================================================');
   console.log('  TAKERU 作業台 が起動しました');
   console.log('  ' + URL_LOCAL + '  （ブラウザを自動で開きます）');
